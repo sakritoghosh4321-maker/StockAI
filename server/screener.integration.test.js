@@ -1,4 +1,4 @@
-﻿const test = require("node:test");
+const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 
@@ -205,5 +205,64 @@ test("invalid exchange is rejected", async () => {
 
         assert.equal(response.status, 400);
         assert.equal(response.body.status, "error");
+    });
+});
+
+test("API returns the expected available key metrics and missing values", async () => {
+    await withServer(async request => {
+        const response = await request();
+
+        assert.equal(response.status, 200);
+        assert.equal(response.body.status, "success");
+
+        const expectedCounts = {
+            FIVE: 5,
+            SIX: 6,
+            SEVEN: 7
+        };
+
+        const metricKeys = [
+            "revenue",
+            "netProfit",
+            "profitMargin",
+            "roe",
+            "eps",
+            "debtToEquity",
+            "operatingCashFlow"
+        ];
+
+        for (const item of response.body.results) {
+            const financials = item.financials;
+
+            const availableCount = metricKeys.filter(key => {
+                const value = financials[key];
+
+                return value !== null &&
+                    value !== undefined &&
+                    value !== "" &&
+                    Number.isFinite(Number(value));
+            }).length;
+
+            assert.equal(
+                availableCount,
+                expectedCounts[item.symbol],
+                `${item.symbol} should have the expected number of available metrics`
+            );
+        }
+
+        const companies = Object.fromEntries(
+            response.body.results.map(item => [item.symbol, item.financials])
+        );
+
+        assert.equal(companies.FIVE.eps, null);
+        assert.equal(companies.FIVE.operatingCashFlow, null);
+        assert.equal(companies.SIX.operatingCashFlow, null);
+
+        for (const key of metricKeys) {
+            assert.ok(
+                Number.isFinite(Number(companies.SEVEN[key])),
+                `SEVEN should have a valid ${key}`
+            );
+        }
     });
 });
