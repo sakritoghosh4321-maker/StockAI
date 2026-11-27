@@ -1,0 +1,209 @@
+﻿const test = require("node:test");
+const assert = require("node:assert/strict");
+const express = require("express");
+
+const listings = [
+    { name: "Company Five", symbol: "FIVE", sector: "Technology", exchange: "NSE", isin: "IN0000000001" },
+    { name: "Company Six", symbol: "SIX", sector: "Technology", exchange: "NSE", isin: "IN0000000002" },
+    { name: "Company Seven", symbol: "SEVEN", sector: "Technology", exchange: "NSE", isin: "IN0000000003" }
+];
+
+function financialRow(symbol, year, values) {
+    return {
+        symbol,
+        periodEnd: `${year}-03-31`,
+        reportingBasis: "CONSOLIDATED",
+        currency: "INR",
+        amountUnit: "INR_CRORE",
+        revenue: Object.hasOwn(values, "revenue") ? values.revenue : 100,
+        netProfit: Object.hasOwn(values, "netProfit") ? values.netProfit : 10,
+        eps: Object.hasOwn(values, "eps") ? values.eps : 5,
+        totalAssets: 200,
+        totalDebt: Object.hasOwn(values, "totalDebt") ? values.totalDebt : 20,
+        shareholdersEquity: Object.hasOwn(values, "shareholdersEquity") ? values.shareholdersEquity : 100,
+        operatingCashFlow: Object.hasOwn(values, "operatingCashFlow") ? values.operatingCashFlow : 12,
+        sourceName: "Regression Test",
+        sourceUrl: "https://example.com"
+    };
+}
+
+const financialRows = [
+    financialRow("FIVE", 2026, {
+        eps: null,
+        operatingCashFlow: null
+    }),
+    financialRow("FIVE", 2025, {}),
+    financialRow("SEVEN", 2026, {}),
+    financialRow("SEVEN", 2025, {}),
+    financialRow("SIX", 2026, {
+        operatingCashFlow: null
+    }),
+    financialRow("SIX", 2025, {})
+];
+
+const mockPool = {
+    async execute(sql) {
+        if (sql.includes("FROM exchange_directory")) {
+            return [listings];
+        }
+
+        if (sql.includes("FROM company_fundamentals")) {
+            return [financialRows];
+        }
+
+        throw new Error("Unexpected SQL query in Screener regression test.");
+    }
+};
+
+// Replace the database module before loading the Screener router.
+const dbPath = require.resolve("./db");
+const screenerPath = require.resolve("./screener");
+const originalDbModule = require.cache[dbPath];
+
+require.cache[dbPath] = {
+    id: dbPath,
+    filename: dbPath,
+    loaded: true,
+    exports: mockPool
+};
+
+const screenerRouter = require("./screener");
+
+if (originalDbModule) {
+    require.cache[dbPath] = originalDbModule;
+} else {
+    delete require.cache[dbPath];
+}
+
+function createTestApp() {
+    const app = express();
+    app.use("/api/screener", screenerRouter);
+    return app;
+}
+
+async function withServer(callback) {
+    const app = createTestApp();
+    const server = app.listen(0);
+
+    try {
+        await new Promise((resolve, reject) => {
+            server.once("listening", resolve);
+            server.once("error", reject);
+        });
+
+        const address = server.address();
+        const baseUrl = `http://127.0.0.1:${address.port}`;
+
+        await callback(async (query = "") => {
+            const response = await fetch(
+                `${baseUrl}/api/screener/${query ? `?${query}` : ""}`
+            );
+
+            return {
+                status: response.status,
+                body: await response.json()
+            };
+        });
+    } finally {
+        await new Promise((resolve, reject) => {
+            server.close(error => error ? reject(error) : resolve());
+        });
+    }
+}
+
+test("minimum key metrics returns the expected companies", async () => {
+    await withServer(async request => {
+        for (const [minimum, expected] of [
+            [5, ["FIVE", "SEVEN", "SIX"]],
+            [6, ["SEVEN", "SIX"]],
+            [7, ["SEVEN"]]
+        ]) {
+            const response = await request(`minKeyMetrics=${minimum}`);
+
+            assert.equal(response.status, 200);
+            assert.equal(response.body.status, "success");
+            assert.deepEqual(
+                response.body.results.map(item => item.symbol).sort(),
+                expected
+            );
+        }
+    });
+});
+
+test("minimum data coverage returns the expected companies", async () => {
+    await withServer(async request => {
+        for (const [minimum, expected] of [
+            [70, ["FIVE", "SEVEN", "SIX"]],
+            [85, ["SEVEN", "SIX"]],
+            [100, ["SEVEN"]]
+        ]) {
+            const response = await request(`minDataCoverage=${minimum}`);
+
+            assert.equal(response.status, 200);
+            assert.deepEqual(
+                response.body.results.map(item => item.symbol).sort(),
+                expected
+            );
+        }
+    });
+});
+
+test("minimum and maximum key metrics can be combined", async () => {
+    await withServer(async request => {
+        const response = await request(
+            "minKeyMetrics=5&maxKeyMetrics=6"
+        );
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(
+            response.body.results.map(item => item.symbol).sort(),
+            ["FIVE", "SIX"]
+        );
+    });
+});
+
+test("invalid numeric filters are rejected", async () => {
+    await withServer(async request => {
+        for (const query of [
+            "minROE=abc",
+            "minKeyMetrics=1.5",
+            "minKeyMetrics=8",
+            "maxKeyMetrics=-1",
+            "minDataCoverage=101",
+            "minDataCoverage=70.5"
+        ]) {
+            const response = await request(query);
+            assert.equal(response.status, 400, query);
+            assert.equal(response.body.status, "error", query);
+        }
+    });
+});
+
+test("minimum key metrics cannot exceed maximum key metrics", async () => {
+    await withServer(async request => {
+        const response = await request(
+            "minKeyMetrics=6&maxKeyMetrics=5"
+        );
+
+        assert.equal(response.status, 400);
+        assert.match(response.body.message, /cannot exceed/i);
+    });
+});
+
+test("invalid missing metric is rejected", async () => {
+    await withServer(async request => {
+        const response = await request("missingMetric=invalidMetric");
+
+        assert.equal(response.status, 400);
+        assert.equal(response.body.status, "error");
+    });
+});
+
+test("invalid exchange is rejected", async () => {
+    await withServer(async request => {
+        const response = await request("exchange=INVALID");
+
+        assert.equal(response.status, 400);
+        assert.equal(response.body.status, "error");
+    });
+});
