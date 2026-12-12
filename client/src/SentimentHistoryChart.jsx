@@ -17,7 +17,27 @@ export default function SentimentHistoryChart({
   error,
   onRefresh,
 }) {
-    const chartData = [...history]
+  const chartData = history
+    .filter((item) => {
+      if (
+        !item ||
+        item.average_score === null ||
+        item.average_score === undefined ||
+        item.average_score === ""
+      ) {
+        return false;
+      }
+
+      const score = Number(item.average_score);
+      const timestamp = new Date(item.analyzed_at).getTime();
+
+      return (
+        Number.isFinite(score) &&
+        score >= -1 &&
+        score <= 1 &&
+        Number.isFinite(timestamp)
+      );
+    })
     .sort(
       (a, b) =>
         new Date(a.analyzed_at).getTime() -
@@ -149,7 +169,7 @@ export default function SentimentHistoryChart({
           }}
         >
           <span className="data-status">
-            {history.length} snapshots
+            {chartData.length} snapshots
           </span>
           <span
             style={{
@@ -191,7 +211,7 @@ export default function SentimentHistoryChart({
         <p className="data-status">Loading sentiment history...</p>
       ) : error ? (
         <p style={{ color: "#fb7185" }}>{error}</p>
-      ) : history.length === 0 ? (
+      ) : chartData.length === 0 ? (
         <p className="data-status">
           No historical snapshots are available yet. Analyze sentiment to
           save the first snapshot for {selected}.
@@ -287,7 +307,7 @@ export default function SentimentHistoryChart({
             </div>
 
             <div style={summaryCardStyle}>
-              <span style={summaryLabelStyle}>Recent Trend</span>
+              <span style={summaryLabelStyle}>3-Snapshot Trend</span>
               <strong
                 style={{
                   ...summaryValueStyle,

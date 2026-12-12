@@ -1,4 +1,4 @@
-﻿# Historical source backups
+# Historical source backups
 **/*-before-*.js
 **/*-before-*.jsx
 **/*-before-*.css
@@ -86,3 +86,39 @@ stockai-debug.log
 /server/*-review*.json
 /server/*-approved-symbols*.json
 /server/nse-be-bz-preview.json
+
+# Experimental build output
+/client/dist-*/
+
+# Local frontend encoding experiments (not part of the application)
+ /client/encoding-diff.txt
+ /client/encoding-test.html
+ /client/src/App.encoding-fixed.jsx
+ /client/src/main.encoding-test.jsx
+ /client/vite.encoding-test.config.js
+
+# Local frontend encoding experiments (not part of the application)
+/client/encoding-diff.txt
+/client/encoding-test.html
+/client/src/App.encoding-fixed.jsx
+/client/src/main.encoding-test.jsx
+/client/vite.encoding-test.config.js
+
+# Downloaded exchange source data and extracted archives
+/server/exchange-data/
+
+# Downloaded XBRL inspection documents
+/server/xbrl-inspection/
+
+# Generated exchange diagnostics
+/server/nse-curl-test.json
+/server/nse-header-test-*.json
+/server/nse-pagination-page-*.json
+/server/bse-z-group-nse-crosscheck.json
+
+# Local historical data backup
+/server/company-intelligence-backup-*.json
+
+# Track the StockAI sentiment history migration
+!server/sentiment-history-migration.sql
+!server/insurance-verification-workflow-migration.sql

@@ -1,10 +1,12 @@
 
-import { Fragment, lazy, Suspense, useEffect, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
+import { getSafeCorporateActionSourceLinks } from "./corporateActionSources.js";
+import { API_BASE_URL as API } from "./apiConfig.js";
+const Screener = lazy(() => import("./Screener"));
 const StockChart = lazy(() => import("./StockChart"));
 const SentimentHistoryChart = lazy(() => import("./SentimentHistoryChart"));
 
-const API = "http://localhost:5000";
 
 async function copyIdentifier(value, setCopiedIdentifier) {
   if (!value) return;
@@ -13,7 +15,7 @@ async function copyIdentifier(value, setCopiedIdentifier) {
     await navigator.clipboard.writeText(String(value));
     setCopiedIdentifier(String(value));
     window.setTimeout(() => setCopiedIdentifier(""), 2000);
-  } catch (error) {
+  } catch {
     window.alert("Unable to copy. Please copy the identifier manually.");
   }
 }
@@ -619,10 +621,10 @@ function DataPanel({ title, data, kind }) {
                   ).toFixed(4),
                   "Reported Previous EPS": yoy.epsAdjustment.reportedPreviousEPS == null
                     ? "Unavailable"
-                    : `₹${Number(yoy.epsAdjustment.reportedPreviousEPS).toFixed(2)}`,
+                    : `\u20B9${Number(yoy.epsAdjustment.reportedPreviousEPS).toFixed(2)}`,
                   "Adjusted Previous EPS": yoy.epsAdjustment.adjustedPreviousEPS == null
                     ? "Unavailable"
-                    : `₹${Number(yoy.epsAdjustment.adjustedPreviousEPS).toFixed(2)}`
+                    : `\u20B9${Number(yoy.epsAdjustment.adjustedPreviousEPS).toFixed(2)}`
                 }} />
 
                 {yoy.epsAdjustment.status === "NO_VERIFIED_CORPORATE_ACTIONS" && (
@@ -645,7 +647,7 @@ function DataPanel({ title, data, kind }) {
                     >
                       <p style={{ margin: "0 0 6px" }}>
                         <strong>{action.actionType || "Corporate action"}</strong>
-                        {" — "}
+                        {" \u2014 "}
                         Ratio: {action.ratioNumerator}:{action.ratioDenominator}
                       </p>
                       <p style={{ fontSize: 13, color: "#94a3b8", margin: "4px 0" }}>
@@ -760,7 +762,7 @@ function DataPanel({ title, data, kind }) {
                     rel="noreferrer"
                     style={{ color: "#60a5fa" }}
                   >
-                    View Original Financial Filing ↗
+                    View Original Financial Filing
                   </a>
                 </p>
               )}
@@ -804,6 +806,11 @@ function DataPanel({ title, data, kind }) {
 }
 
 export default function App() {
+  const [marketStatus, setMarketStatus] = useState(null);
+  const [marketStatusError, setMarketStatusError] = useState("");
+  const [insuranceRecords, setInsuranceRecords] = useState([]);
+  const [insuranceLoading, setInsuranceLoading] = useState(true);
+  const [insuranceError, setInsuranceError] = useState("");
   const [market, setMarket] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [selected, setSelected] = useState("BEL");
@@ -819,9 +826,14 @@ export default function App() {
   const [sentimentLoading, setSentimentLoading] = useState(false);
   const [sentimentError, setSentimentError] = useState("");
   const [sentimentHistory, setSentimentHistory] = useState([]);
+  const sentimentHistoryRequestId = useRef(0);
+  const companySentimentRequestId = useRef(0);
+  const marketSentimentRequestId = useRef(0);
+  const selectedSymbolRef = useRef(selected);
   const [sentimentHistoryLoading, setSentimentHistoryLoading] = useState(false);
   const [sentimentHistoryError, setSentimentHistoryError] = useState("");
   const [newsFilter, setNewsFilter] = useState("market");
+  const previousNewsFilterRef = useRef("market");
   const [listingExchange, setListingExchange] = useState("NSE");
   const [listingSearch, setListingSearch] = useState("BEL");
   const [listings, setListings] = useState([]);
@@ -830,6 +842,7 @@ export default function App() {
   const [listingsSearched, setListingsSearched] = useState(false);
   const [copiedIdentifier, setCopiedIdentifier] = useState("");
   const [corporateActions, setCorporateActions] = useState([]);
+  const corporateActionsRequestId = useRef(0);
   const [corporateActionsSummary, setCorporateActionsSummary] = useState([]);
   const [corporateActionsLoading, setCorporateActionsLoading] = useState(false);
   const [corporateActionsError, setCorporateActionsError] = useState("");
@@ -855,10 +868,62 @@ export default function App() {
   const [adminReviewBusyId, setAdminReviewBusyId] = useState(null);
   const [adminReviewError, setAdminReviewError] = useState("");
   const [adminReviewSuccess, setAdminReviewSuccess] = useState("");
+  const [pendingInsuranceRecords, setPendingInsuranceRecords] = useState([]);
+  const [pendingInsuranceLoading, setPendingInsuranceLoading] = useState(false);
+  const [pendingInsuranceError, setPendingInsuranceError] = useState("");
+  const [insuranceReviewNotes, setInsuranceReviewNotes] = useState({});
+  const [insuranceReviewBusyId, setInsuranceReviewBusyId] = useState(null);
+  const [insuranceReviewError, setInsuranceReviewError] = useState("");
+  const [insuranceReviewSuccess, setInsuranceReviewSuccess] = useState("");
+  const [newUserEmail, setNewUserEmail] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
+  const [userAccounts, setUserAccounts] = useState([]);
+  const [userAccountsLoading, setUserAccountsLoading] = useState(false);
+  const [userAccountBusyId, setUserAccountBusyId] = useState(null);
+  const [userAccountError, setUserAccountError] = useState("");
+  const [userAccountSuccess, setUserAccountSuccess] = useState("");
+  const [userCreationLoading, setUserCreationLoading] = useState(false);
+  const [userToken, setUserToken] = useState(() => sessionStorage.getItem("stockai-user-token") || "");
+  const [userSession, setUserSession] = useState(null);
+  const [userEmail, setUserEmail] = useState("");
+  const [userPassword, setUserPassword] = useState("");
+  const [userLoginLoading, setUserLoginLoading] = useState(false);
+  const [userLoginError, setUserLoginError] = useState("");
+  const [userAlerts, setUserAlerts] = useState([]);
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [alertSymbol, setAlertSymbol] = useState("BEL");
+  const [alertCondition, setAlertCondition] = useState("ABOVE");
+  const [alertTargetPrice, setAlertTargetPrice] = useState("");
+  const [alertSaving, setAlertSaving] = useState(false);
+  const [alertBusyId, setAlertBusyId] = useState(null);
+  const [alertChecking, setAlertChecking] = useState(false);
+  const [alertsError, setAlertsError] = useState("");
+  const [alertsSuccess, setAlertsSuccess] = useState("");
+  const [alertCheckResults, setAlertCheckResults] = useState([]);
+  const userAlertsRequestId = useRef(0);
 
   const [watchlist, setWatchlist] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem("stockai-watchlist") || "[]");
+      const savedWatchlist = JSON.parse(
+        localStorage.getItem("stockai-watchlist") || "[]"
+      );
+
+      if (!Array.isArray(savedWatchlist)) return [];
+
+      return savedWatchlist.filter((holding) =>
+        holding !== null &&
+        typeof holding === "object" &&
+        !Array.isArray(holding) &&
+        typeof holding.id === "string" &&
+        holding.id.trim().length > 0 &&
+        typeof holding.symbol === "string" &&
+        holding.symbol.trim().length > 0 &&
+        Number.isFinite(holding.buyPrice) &&
+        holding.buyPrice > 0 &&
+        Number.isFinite(holding.quantity) &&
+        holding.quantity > 0 &&
+        Number.isFinite(holding.buyPrice * holding.quantity)
+      );
     } catch {
       return [];
     }
@@ -869,7 +934,11 @@ export default function App() {
   const [quantity, setQuantity] = useState("1");
 
   useEffect(() => {
-    localStorage.setItem("stockai-watchlist", JSON.stringify(watchlist));
+    try {
+      localStorage.setItem("stockai-watchlist", JSON.stringify(watchlist));
+    } catch (error) {
+      console.warn("Unable to save the StockAI watchlist to browser storage.", error);
+    }
   }, [watchlist]);
 
 
@@ -883,6 +952,50 @@ export default function App() {
 
     return result;
   }
+
+  const loadAdminUsers = useCallback(async (token = adminToken) => {
+    if (!token) return;
+
+    setUserAccountsLoading(true);
+    setUserAccountError("");
+
+    try {
+      const result = await request("/api/auth/users", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      setUserAccounts(Array.isArray(result.users) ? result.users : []);
+    } catch (error) {
+      setUserAccountError(error.message || "Unable to load user accounts.");
+    } finally {
+      setUserAccountsLoading(false);
+    }
+  }, [adminToken]);
+  const loadPendingInsuranceRecords = useCallback(async (token) => {
+    if (!token) return;
+
+    setPendingInsuranceLoading(true);
+    setPendingInsuranceError("");
+
+    try {
+      const result = await request("/api/insurance/admin/pending", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (result.status !== "success" || !Array.isArray(result.records)) {
+        throw new Error("Invalid pending insurance queue response.");
+      }
+
+      setPendingInsuranceRecords(
+        result.records.filter((record) => record.verificationStatus === "PENDING")
+      );
+    } catch (error) {
+      setPendingInsuranceError(error.message || "Unable to load pending insurance records.");
+    } finally {
+      setPendingInsuranceLoading(false);
+    }
+  }, []);
+
 
   useEffect(() => {
     const savedToken = sessionStorage.getItem("stockai-admin-token");
@@ -902,6 +1015,8 @@ export default function App() {
 
         setAdminToken(savedToken);
         setAdminUser(result.user);
+        loadAdminUsers(savedToken);
+        loadPendingInsuranceRecords(savedToken);
       })
       .catch(() => {
         if (!active) return;
@@ -914,8 +1029,74 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAdminUsers, loadPendingInsuranceRecords]);
 
+  const loadUserAlerts = useCallback(async (token = userToken) => {
+    if (!token) return;
+
+    const requestId = ++userAlertsRequestId.current;
+    setAlertsLoading(true);
+    setAlertsError("");
+
+    try {
+      const result = await request("/api/alerts", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (requestId !== userAlertsRequestId.current) return;
+
+      setUserAlerts(Array.isArray(result.alerts) ? result.alerts : []);
+    } catch (error) {
+      if (requestId === userAlertsRequestId.current) {
+        setAlertsError(error.message || "Unable to load price alerts.");
+      }
+    } finally {
+      if (requestId === userAlertsRequestId.current) {
+        setAlertsLoading(false);
+      }
+    }
+  }, [userToken]);
+
+  useEffect(() => {
+    const savedToken = sessionStorage.getItem("stockai-user-token");
+    if (!savedToken) return;
+
+    let active = true;
+
+    request("/api/auth/me", {
+      headers: { Authorization: `Bearer ${savedToken}` }
+    })
+      .then((result) => {
+        if (!active || savedToken !== sessionStorage.getItem("stockai-user-token")) return;
+
+        if (result.user?.role !== "USER") {
+          throw new Error("Registered user access required.");
+        }
+
+        setUserToken(savedToken);
+        setUserSession(result.user);
+        loadUserAlerts(savedToken);
+      })
+      .catch(() => {
+        if (!active || savedToken !== sessionStorage.getItem("stockai-user-token")) return;
+
+        ++userAlertsRequestId.current;
+        sessionStorage.removeItem("stockai-user-token");
+        setUserToken("");
+        setUserSession(null);
+        setUserAlerts([]);
+        setAlertCheckResults([]);
+        setAlertsLoading(false);
+        setAlertsError("");
+        setAlertsSuccess("");
+      });
+
+    return () => {
+      active = false;
+    };
+  // Session restoration runs once on mount; token changes are handled by login/logout.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const corporateActionCounts = {
     total: corporateActionsSummary.length,
     pending: corporateActionsSummary.filter(
@@ -957,7 +1138,7 @@ export default function App() {
         : "Review in progress";
   const corporateActionsSourceCounts = corporateActions.reduce(
     (counts, action) => {
-      const sourceLinks = String(action.sourceUrl || "").split(/\s+/).filter(Boolean);
+      const sourceLinks = getSafeCorporateActionSourceLinks(action.sourceUrl);
 
       if (sourceLinks.length > 0) {
         counts.available++;
@@ -996,7 +1177,7 @@ export default function App() {
         !corporateActionsToDate ||
         (effectiveDate && effectiveDate <= corporateActionsToDate);
 
-      const sourceLinks = String(action.sourceUrl || "").split(/\s+/).filter(Boolean);
+      const sourceLinks = getSafeCorporateActionSourceLinks(action.sourceUrl);
       const matchesSource =
         corporateActionsSourceFilter === "ALL" ||
         (corporateActionsSourceFilter === "AVAILABLE" && sourceLinks.length > 0) ||
@@ -1018,7 +1199,7 @@ export default function App() {
     });
 
   const filteredSourceLinkCount = filteredCorporateActions.filter(
-    (action) => String(action.sourceUrl || "").split(/\s+/).filter(Boolean).length > 0
+    (action) => getSafeCorporateActionSourceLinks(action.sourceUrl).length > 0
   ).length;
 
   const filteredSourceCoverage = filteredCorporateActions.length > 0
@@ -1030,16 +1211,15 @@ export default function App() {
     Math.ceil(filteredCorporateActions.length / corporateActionsPageSize)
   );
 
-  const paginatedCorporateActions = filteredCorporateActions.slice(
-    (corporateActionsPage - 1) * corporateActionsPageSize,
-    corporateActionsPage * corporateActionsPageSize
+  const effectiveCorporateActionsPage = Math.min(
+    corporateActionsPage,
+    corporateActionsTotalPages
   );
 
-  useEffect(() => {
-    setCorporateActionsPage((page) =>
-      Math.min(page, corporateActionsTotalPages)
-    );
-  }, [corporateActionsTotalPages]);
+  const paginatedCorporateActions = filteredCorporateActions.slice(
+    (effectiveCorporateActionsPage - 1) * corporateActionsPageSize,
+    effectiveCorporateActionsPage * corporateActionsPageSize
+  );
 
   function exportCorporateActionsCsv() {
     const headers = [
@@ -1077,7 +1257,7 @@ export default function App() {
       formatDate(action.effectiveDate),
       action.verificationStatus,
       action.sourceName,
-      String(action.sourceUrl || "").split(/\s+/).filter(Boolean).length,
+      getSafeCorporateActionSourceLinks(action.sourceUrl).length,
       action.sourceUrl
     ]);
 
@@ -1140,7 +1320,8 @@ export default function App() {
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
   }
-  async function loadCorporateActions() {
+  const loadCorporateActions = useCallback(async () => {
+    const requestId = ++corporateActionsRequestId.current;
     setCorporateActionsLoading(true);
     setCorporateActionsError("");
 
@@ -1155,6 +1336,8 @@ export default function App() {
         request("/api/corporate-actions")
       ]);
 
+      if (requestId !== corporateActionsRequestId.current) return;
+
       setCorporateActions(
         Array.isArray(result.actions) ? result.actions : []
       );
@@ -1163,15 +1346,67 @@ export default function App() {
         Array.isArray(summaryResult.actions) ? summaryResult.actions : []
       );
     } catch (err) {
-      setCorporateActionsError(
-        err.message || "Unable to load corporate actions."
-      );
+      if (requestId === corporateActionsRequestId.current) {
+        setCorporateActionsError(
+          err.message || "Unable to load corporate actions."
+        );
+      }
     } finally {
-      setCorporateActionsLoading(false);
+      if (requestId === corporateActionsRequestId.current) {
+        setCorporateActionsLoading(false);
+      }
+    }
+  }, [corporateActionsFilter]);
+
+
+  async function handleUserLogin(event) {
+    event.preventDefault();
+    setUserLoginError("");
+    setUserLoginLoading(true);
+
+    try {
+      const result = await request("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: userEmail.trim(),
+          password: userPassword
+        })
+      });
+
+      if (!result.token || result.user?.role !== "USER") {
+        throw new Error("This account does not have registered-user access.");
+      }
+
+      ++userAlertsRequestId.current;
+      sessionStorage.setItem("stockai-user-token", result.token);
+      setUserToken(result.token);
+      setUserSession(result.user);
+      loadUserAlerts(result.token);
+      setUserPassword("");
+    } catch (error) {
+      setUserLoginError(error.message || "User login failed.");
+    } finally {
+      setUserLoginLoading(false);
     }
   }
 
-
+  function handleUserLogout() {
+    ++userAlertsRequestId.current;
+    sessionStorage.removeItem("stockai-user-token");
+    setUserToken("");
+    setUserSession(null);
+    setUserAlerts([]);
+    setAlertCheckResults([]);
+    setAlertsLoading(false);
+    setAlertSaving(false);
+    setAlertBusyId(null);
+    setAlertChecking(false);
+    setAlertsError("");
+    setAlertsSuccess("");
+    setUserPassword("");
+    setUserLoginError("");
+  }
   async function handleAdminLogin(event) {
     event.preventDefault();
     setAdminLoginError("");
@@ -1191,6 +1426,8 @@ export default function App() {
       sessionStorage.setItem("stockai-admin-token", result.token);
       setAdminToken(result.token);
       setAdminUser(result.user);
+      loadAdminUsers(result.token);
+      loadPendingInsuranceRecords(result.token);
       setAdminPassword("");
       setAdminReviewError("");
       setAdminReviewSuccess("");
@@ -1211,6 +1448,179 @@ export default function App() {
     setAdminReviewSuccess("");
   }
 
+
+
+  async function handleCreateUser(event) {
+    event.preventDefault();
+    setUserAccountError("");
+    setUserAccountSuccess("");
+
+    if (newUserPassword.length < 12) {
+      setUserAccountError("The password must contain at least 12 characters.");
+      return;
+    }
+
+    setUserCreationLoading(true);
+
+    try {
+      await request("/api/auth/users", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({
+          email: newUserEmail.trim(),
+          password: newUserPassword
+        })
+      });
+
+      setNewUserEmail("");
+      setNewUserPassword("");
+      setUserAccountSuccess("User account created. Activate it when ready.");
+      await loadAdminUsers();
+    } catch (error) {
+      setUserAccountError(error.message || "Unable to create user account.");
+    } finally {
+      setUserCreationLoading(false);
+    }
+  }
+
+  async function handleUserAccountStatus(user) {
+    const nextStatus = !user.is_active;
+    setUserAccountError("");
+    setUserAccountSuccess("");
+    setUserAccountBusyId(String(user.id));
+
+    try {
+      await request(`/api/auth/users/${user.id}/status`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({ is_active: nextStatus })
+      });
+
+      setUserAccountSuccess(
+        `${user.email} ${nextStatus ? "activated" : "deactivated"}.`
+      );
+      await loadAdminUsers();
+    } catch (error) {
+      setUserAccountError(error.message || "Unable to update this account.");
+    } finally {
+      setUserAccountBusyId(null);
+    }
+  }
+
+
+  async function handleCreateAlert(event) {
+    event.preventDefault();
+    const token = userToken;
+    if (!token) return;
+    setAlertsError("");
+    setAlertsSuccess("");
+
+    const targetPrice = Number(alertTargetPrice);
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+      setAlertsError("Enter a valid positive target price.");
+      return;
+    }
+
+    setAlertSaving(true);
+
+    try {
+      await request("/api/alerts", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          symbol: alertSymbol,
+          condition_type: alertCondition,
+          target_price: targetPrice
+        })
+      });
+
+      if (token !== sessionStorage.getItem("stockai-user-token")) return;
+
+      setAlertTargetPrice("");
+      setAlertsSuccess("Price alert created successfully.");
+      await loadUserAlerts(token);
+    } catch (error) {
+      if (token === sessionStorage.getItem("stockai-user-token")) {
+        setAlertsError(error.message || "Unable to create the price alert.");
+      }
+    } finally {
+      if (token === sessionStorage.getItem("stockai-user-token")) {
+        setAlertSaving(false);
+      }
+    }
+  }
+
+  async function handleDeleteAlert(alert) {
+    if (!window.confirm(`Delete the ${alert.symbol} price alert?`)) return;
+
+    const token = userToken;
+    if (!token) return;
+
+    setAlertBusyId(alert.id);
+    setAlertsError("");
+    setAlertsSuccess("");
+
+    try {
+      await request(`/api/alerts/${alert.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (token !== sessionStorage.getItem("stockai-user-token")) return;
+
+      setAlertsSuccess(`${alert.symbol} alert deleted.`);
+      await loadUserAlerts(token);
+    } catch (error) {
+      if (token === sessionStorage.getItem("stockai-user-token")) {
+        setAlertsError(error.message || "Unable to delete the price alert.");
+      }
+    } finally {
+      if (token === sessionStorage.getItem("stockai-user-token")) {
+        setAlertBusyId(null);
+      }
+    }
+  }
+
+  async function handleCheckAlerts() {
+    const token = userToken;
+    if (!token) return;
+
+    setAlertChecking(true);
+    setAlertsError("");
+    setAlertsSuccess("");
+    setAlertCheckResults([]);
+
+    try {
+      const result = await request("/api/alerts/check", {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      if (token !== sessionStorage.getItem("stockai-user-token")) return;
+
+      setAlertCheckResults(Array.isArray(result.results) ? result.results : []);
+      setAlertsSuccess(
+        `Checked ${Number(result.checkedAlerts) || 0} active alert(s).`
+      );
+      await loadUserAlerts(token);
+    } catch (error) {
+      if (token === sessionStorage.getItem("stockai-user-token")) {
+        setAlertsError(error.message || "Unable to check price alerts.");
+      }
+    } finally {
+      if (token === sessionStorage.getItem("stockai-user-token")) {
+        setAlertChecking(false);
+      }
+    }
+  }
   async function handleCorporateActionReview(action, status) {
     const reviewNote = String(adminReviewNotes[action.id] || "").trim();
 
@@ -1263,6 +1673,68 @@ export default function App() {
     }
   }
 
+  async function handleInsuranceReview(record, status) {
+    const reviewNote = String(insuranceReviewNotes[record.id] || "").trim();
+
+    if (!adminToken || adminUser?.role !== "ADMIN") {
+      setInsuranceReviewError("Administrator login is required.");
+      return;
+    }
+
+    if (status !== "VERIFIED" && status !== "REJECTED") {
+      setInsuranceReviewError("Invalid insurance review status.");
+      return;
+    }
+
+    if (reviewNote.length < 10 || reviewNote.length > 1000) {
+      setInsuranceReviewError("Review notes must contain 10 to 1000 characters.");
+      return;
+    }
+
+    const label = status === "VERIFIED" ? "verify" : "reject";
+    if (!window.confirm(
+      `Are you sure you want to ${label} ${record.symbol} insurance fundamentals? Check the original audited NSE filing and supporting figures first.`
+    )) return;
+
+    setInsuranceReviewBusyId(record.id);
+    setInsuranceReviewError("");
+    setInsuranceReviewSuccess("");
+
+    try {
+      await request(`/api/insurance/${record.id}/verification`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`
+        },
+        body: JSON.stringify({ status, reviewNote })
+      });
+
+      setInsuranceReviewNotes((previous) => {
+        const next = { ...previous };
+        delete next[record.id];
+        return next;
+      });
+
+      setPendingInsuranceRecords((previous) =>
+        previous.filter((item) => item.id !== record.id)
+      );
+
+      setInsuranceReviewSuccess(
+        `${record.symbol} insurance record successfully marked ${status}.`
+      );
+    } catch (error) {
+      if (/token|authentication/i.test(error.message)) {
+        sessionStorage.removeItem("stockai-admin-token");
+        setAdminToken("");
+        setAdminUser(null);
+        setPendingInsuranceRecords([]);
+      }
+      setInsuranceReviewError(error.message || "Unable to review this insurance record.");
+    } finally {
+      setInsuranceReviewBusyId(null);
+    }
+  }
   async function loadListings(event) {
     event.preventDefault();
 
@@ -1299,26 +1771,22 @@ export default function App() {
     }
   }
   useEffect(() => {
-    loadCorporateActions();
-  }, [corporateActionsFilter]);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) return loadCorporateActions();
+      return undefined;
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadCorporateActions]);
 
-  useEffect(() => {
-    setCorporateActionsPage(1);
-    setExpandedCorporateActionIds([]);
-  }, [
-    corporateActionsFilter,
-    corporateActionsTypeFilter,
-    corporateActionsSourceFilter,
-    corporateActionsSearch,
-    corporateActionsFromDate,
-    corporateActionsToDate,
-    corporateActionsSort,
-    corporateActionsPageSize
-  ]);
 
-  async function loadSentimentHistory(symbol = selected) {
+
+  const loadSentimentHistory = useCallback(async (symbol = selected) => {
     if (!symbol) return;
 
+    const requestId = ++sentimentHistoryRequestId.current;
     setSentimentHistoryLoading(true);
     setSentimentHistoryError("");
 
@@ -1327,91 +1795,192 @@ export default function App() {
         `/api/news/sentiment/history?q=${encodeURIComponent(symbol)}&limit=30`
       );
 
+      if (requestId !== sentimentHistoryRequestId.current) return;
+
       setSentimentHistory(
         Array.isArray(result?.history) ? result.history : []
       );
     } catch (err) {
-      setSentimentHistoryError(
-        err.message || "Unable to load sentiment history."
-      );
+      if (requestId === sentimentHistoryRequestId.current) {
+        setSentimentHistoryError(
+          err.message || "Unable to load sentiment history."
+        );
+      }
     } finally {
-      setSentimentHistoryLoading(false);
+      if (requestId === sentimentHistoryRequestId.current) {
+        setSentimentHistoryLoading(false);
+      }
     }
-  }
+  }, [selected]);
 
-      async function loadSentiment() {
+  async function loadSentiment(isActive = () => true) {
+    const requestId = ++marketSentimentRequestId.current;
+
+    if (!isActive()) return;
+
     setSentimentLoading(true);
     setSentimentError("");
 
     try {
-      const company = companies.find(
-        (item) => item.symbol === selected
-      );
+      const result = await request("/api/news/sentiment");
 
-      const stock = (market?.stockData || []).find(
-        (item) => item.symbol === selected
-      );
-
-      let companyName = company?.name || stock?.name || selected;
-
-      if (selected.toUpperCase() === "BEL") {
-        companyName = "Bharat Electronics Limited";
-      }
-
-      const query = encodeURIComponent(`${companyName} ${selected}`);
-
-      const result = await request(
-        `/api/news/sentiment?q=${query}`
-      );
+      if (
+        !isActive() ||
+        requestId !== marketSentimentRequestId.current
+      ) return;
 
       setSentiment(result);
-      await loadSentimentHistory(selected);
     } catch (err) {
-      setSentimentError(
-        err.message || "Unable to load sentiment data."
-      );
+      if (
+        isActive() &&
+        requestId === marketSentimentRequestId.current
+      ) {
+        setSentimentError(
+          err.message || "Unable to load sentiment data."
+        );
+      }
     } finally {
-      setSentimentLoading(false);
+      if (
+        isActive() &&
+        requestId === marketSentimentRequestId.current
+      ) {
+        setSentimentLoading(false);
+      }
     }
   }
 
   async function refreshNews() {
-    setSentimentLoading(true);
+    const requestId = ++marketSentimentRequestId.current;
+    const requestFilter = newsFilter;
+    const symbol = selected;
+
+    if (requestFilter !== "company") {
+      setSentimentLoading(true);
+    }
     setSentimentError("");
 
     try {
       const result = await request("/api/news");
 
+      if (requestId !== marketSentimentRequestId.current) return;
+
       setNews(result);
       setNewsRefreshKey((current) => current + 1);
 
-      const sentimentResult = await request("/api/news/sentiment");
-      setSentiment(sentimentResult);
-          await loadSentimentHistory(selected);
+      if (requestFilter !== "company") {
+        const sentimentResult = await request("/api/news/sentiment");
 
-      if (newsFilter === "company") {
-        // Reload company-specific headlines using the existing effect.
+        if (requestId !== marketSentimentRequestId.current) return;
+
+        setSentiment(sentimentResult);
+        if (symbol === selectedSymbolRef.current) {
+          await loadSentimentHistory(symbol);
+        }
+      } else {
+        // The company-news effect owns company-specific loading and sentiment.
         setCompanyNews(null);
       }
     } catch (err) {
-      setSentimentError(
-        err.message || "Unable to refresh news."
-      );
+      if (requestId === marketSentimentRequestId.current) {
+        setSentimentError(
+          err.message || "Unable to refresh news."
+        );
+      }
     } finally {
-      setSentimentLoading(false);
+      if (
+        requestFilter !== "company" &&
+        requestId === marketSentimentRequestId.current
+      ) {
+        setSentimentLoading(false);
+      }
     }
   }
 
 
+  useEffect(() => {
+    let active = true;
 
+    selectedSymbolRef.current = selected;
+    ++companySentimentRequestId.current;
+    ++sentimentHistoryRequestId.current;
+
+    if (newsFilter === "market") {
+      Promise.resolve().then(() => {
+        if (active) {
+          loadSentimentHistory(selected);
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [selected, newsFilter, loadSentimentHistory]);
+
+  useEffect(() => {
+    const previousFilter = previousNewsFilterRef.current;
+    previousNewsFilterRef.current = newsFilter;
+
+    const requestId = ++marketSentimentRequestId.current;
+
+    if (previousFilter === newsFilter || newsFilter !== "market") {
+      return;
+    }
+
+    let active = true;
+
+    Promise.resolve().then(async () => {
+      if (!active) return;
+
+      setSentimentLoading(true);
+      setSentimentError("");
+
+      try {
+        const result = await request("/api/news/sentiment");
+
+        if (
+          !active ||
+          requestId !== marketSentimentRequestId.current
+        ) return;
+
+        setSentiment(result);
+      } catch (err) {
+        if (
+          active &&
+          requestId === marketSentimentRequestId.current
+        ) {
+          setSentimentError(
+            err.message || "Unable to load market sentiment."
+          );
+        }
+      } finally {
+        if (
+          active &&
+          requestId === marketSentimentRequestId.current
+        ) {
+          setSentimentLoading(false);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [newsFilter]);
   useEffect(() => {
     if (newsFilter !== "company") return;
 
     let active = true;
+    const requestId = ++companySentimentRequestId.current;
 
     async function loadCompanyNews() {
       setSentimentLoading(true);
       setSentimentError("");
+      setSentiment(null);
+      ++sentimentHistoryRequestId.current;
+      setSentimentHistory([]);
+      setSentimentHistoryLoading(false);
+      setSentimentHistoryError("");
 
       try {
         const company = companies.find(
@@ -1437,7 +2006,7 @@ export default function App() {
           `/api/news?q=${encodedQuery}`
         );
 
-        if (!active) return;
+        if (!active || requestId !== companySentimentRequestId.current) return;
 
         // The backend already receives a company-specific search query.
         // Keep its returned articles instead of applying a second,
@@ -1452,16 +2021,25 @@ export default function App() {
           total: items.length,
         });
 
-        const sentimentResult = await request(
-          `/api/news/sentiment?q=${encodedQuery}`
-        ).catch(() => null);
+        try {
+          const sentimentResult = await request(
+            `/api/news/sentiment?q=${encodedQuery}`
+          );
 
-        if (active && sentimentResult) {
+          if (!active || requestId !== companySentimentRequestId.current) return;
+
           setSentiment(sentimentResult);
           await loadSentimentHistory(selected);
+        } catch (sentimentErr) {
+          if (active && requestId === companySentimentRequestId.current) {
+            setSentiment(null);
+            setSentimentError(
+              sentimentErr.message || "Unable to load company sentiment."
+            );
+          }
         }
       } catch (err) {
-        if (active) {
+        if (active && requestId === companySentimentRequestId.current) {
           setCompanyNews({
             news: [],
             total: 0,
@@ -1472,7 +2050,7 @@ export default function App() {
           );
         }
       } finally {
-        if (active) {
+        if (active && requestId === companySentimentRequestId.current) {
           setSentimentLoading(false);
         }
       }
@@ -1482,8 +2060,10 @@ export default function App() {
 
     return () => {
       active = false;
+      ++companySentimentRequestId.current;
+      ++sentimentHistoryRequestId.current;
     };
-  }, [selected, newsFilter, newsRefreshKey, companies, market?.stockData]);
+  }, [selected, newsFilter, newsRefreshKey, companies, market?.stockData, loadSentimentHistory]);
 
   useEffect(() => {
     let active = true;
@@ -1505,7 +2085,7 @@ export default function App() {
         );
 
         setNews(newsData);
-        loadSentiment();
+        loadSentiment(() => active);
       })
       .catch((err) => {
         if (!active) return;
@@ -1521,9 +2101,74 @@ export default function App() {
 
     return () => {
       active = false;
+      ++companySentimentRequestId.current;
+      ++sentimentHistoryRequestId.current;
     };
+    // Intentional one-time dashboard bootstrap; do not rerun when sentiment state changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    let active = true;
+
+    request(`/api/market-status?exchange=${encodeURIComponent(selectedExchange)}`)
+      .then((result) => {
+        if (!active) return;
+
+        if (!result?.marketStatus) {
+          throw new Error("Market status response was incomplete.");
+        }
+
+        setMarketStatus(result.marketStatus);
+        setMarketStatusError(null);
+      })
+      .catch((err) => {
+        if (active) {
+          setMarketStatusError({
+            exchange: selectedExchange,
+            message: err.message || "Unable to load exchange market status.",
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedExchange]);
+
+  useEffect(() => {
+    let active = true;
+
+    request("/api/insurance")
+      .then((result) => {
+        if (!active) return;
+
+        if (result?.status !== "success" || !Array.isArray(result.records)) {
+          throw new Error("Insurance fundamentals response was incomplete.");
+        }
+
+        const verifiedRecords = result.records.filter(
+          (record) => record?.verificationStatus === "VERIFIED"
+        );
+
+        setInsuranceRecords(verifiedRecords);
+        setInsuranceError("");
+      })
+      .catch((err) => {
+        if (active) {
+          setInsuranceError(
+            err.message || "Unable to load insurance fundamentals."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setInsuranceLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     let active = true;
 
@@ -1622,9 +2267,11 @@ export default function App() {
 
     const entry = Number(buyPrice);
     const shares = Number(quantity);
+    const invested = entry * shares;
 
     if (!Number.isFinite(entry) || entry <= 0 ||
-        !Number.isFinite(shares) || shares <= 0) {
+        !Number.isFinite(shares) || shares <= 0 ||
+        !Number.isFinite(invested)) {
       alert("Enter a valid buy price and quantity.");
       return;
     }
@@ -1664,47 +2311,57 @@ export default function App() {
       price > 0;
 
     const invested = holding.buyPrice * holding.quantity;
+    const currentValue = priceAvailable ? price * holding.quantity : null;
+    const profitLoss = priceAvailable
+      ? (price - holding.buyPrice) * holding.quantity
+      : null;
+    const valuationAvailable =
+      priceAvailable && Number.isFinite(currentValue) && Number.isFinite(profitLoss);
 
     return {
       ...holding,
       name: stock?.name || holding.symbol,
       currentPrice: priceAvailable ? price : null,
       invested,
-      currentValue: priceAvailable ? price * holding.quantity : null,
-      profitLoss: priceAvailable
-        ? (price - holding.buyPrice) * holding.quantity
-        : null,
+      currentValue: valuationAvailable ? currentValue : null,
+      profitLoss: valuationAvailable ? profitLoss : null,
+      valuationAvailable,
       priceAvailable,
       quoteTimestamp: stock?.regularMarketTime ?? null,
+      quoteSource: stock?.quoteSource ?? null,
       dataStatus: stock?.dataStatus || "Price unavailable",
     };
   });
 
   const pricedRows = portfolioRows.filter(
-    (holding) => holding.priceAvailable
+    (holding) => holding.valuationAvailable
   );
 
   // All saved holdings contribute to recorded investment.
-  const totalInvested = portfolioRows.reduce(
+  const investedTotal = portfolioRows.reduce(
     (sum, holding) => sum + holding.invested, 0
   );
+  const totalInvested = Number.isFinite(investedTotal) ? investedTotal : null;
 
-  // Only holdings with valid current prices contribute to these metrics.
-  const pricedInvested = pricedRows.reduce(
+  // Only holdings with valid finite valuations contribute to these metrics.
+  const pricedInvestedTotal = pricedRows.reduce(
     (sum, holding) => sum + holding.invested, 0
   );
-
-  const totalCurrentValue = pricedRows.reduce(
+  const currentValueTotal = pricedRows.reduce(
     (sum, holding) => sum + holding.currentValue, 0
   );
-
-  const totalProfitLoss = pricedRows.reduce(
+  const profitLossTotal = pricedRows.reduce(
     (sum, holding) => sum + holding.profitLoss, 0
   );
 
-  const totalReturn = pricedInvested > 0
+  const pricedInvested = Number.isFinite(pricedInvestedTotal) ? pricedInvestedTotal : null;
+  const totalCurrentValue = Number.isFinite(currentValueTotal) ? currentValueTotal : null;
+  const totalProfitLoss = Number.isFinite(profitLossTotal) ? profitLossTotal : null;
+
+  const returnValue = pricedInvested > 0 && totalProfitLoss !== null
     ? (totalProfitLoss / pricedInvested) * 100
-    : 0;
+    : null;
+  const totalReturn = Number.isFinite(returnValue) ? returnValue : null;
 
   const formatINR = (value) =>
     new Intl.NumberFormat("en-IN", {
@@ -1722,8 +2379,11 @@ export default function App() {
           <nav>
             <a href="#market">Market</a>
             <a href="#companies">Companies</a>
+            <a href="#insurance">Insurance</a>
             <a href="#listings">Listings</a>
+            <a href="#screener">Screener</a>
             <a href="#portfolio">Portfolio</a>
+            <a href="#price-alerts">Price Alerts</a>
             <a href="#analysis">Analysis</a>
             <a href="#corporate-actions">Corporate Actions</a>
             <a href="#news">News</a>
@@ -1917,6 +2577,12 @@ export default function App() {
           </p>
         </section>
 
+        <section className="section" id="screener">
+          <Suspense fallback={<div className="loading-card">Loading stock screener...</div>}>
+            <Screener />
+          </Suspense>
+        </section>
+
         <section className="section" id="market">
           <div style={{
             display: "flex",
@@ -1934,6 +2600,55 @@ export default function App() {
             </span>
           </div>
 
+          <article
+            className="stat-card"
+            style={{ marginTop: 16, marginBottom: 16, padding: 16 }}
+          >
+            <h3 style={{ marginTop: 0 }}>Exchange Market Session</h3>
+
+            {marketStatusError?.exchange === selectedExchange ? (
+              <p style={{ color: "#fb7185" }}>{marketStatusError.message}</p>
+            ) : marketStatus?.exchange === selectedExchange ? (
+              <>
+                <p>
+                  <strong>Market status:</strong> {marketStatus.status}
+                </p>
+                <p>
+                  <strong>Exchange:</strong> {marketStatus.exchange}
+                  {" | "}
+                  <strong>Date:</strong> {marketStatus.marketDate}
+                </p>
+                <p>
+                  <strong>Scheduled hours:</strong>{" "}
+                  {marketStatus.scheduledTradingHours}
+                </p>
+                <p>
+                  <strong>Holiday calendar:</strong>{" "}
+                  {marketStatus.holidayStatus}
+                  {marketStatus.holidayName
+                    ? ` - ${marketStatus.holidayName}`
+                    : ""}
+                </p>
+                {marketStatus.specialSession && (
+                  <p>
+                    <strong>Special session:</strong>{" "}
+                    {marketStatus.specialSession}
+                  </p>
+                )}
+                <p className="data-status">
+                  Calendar verified:{" "}
+                  {marketStatus.calendarVerifiedOn || "Not available"}
+                </p>
+                {marketStatus.calendarSource && (
+                  <p className="data-status">
+                    Source: {marketStatus.calendarSource}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="data-status">Loading exchange market status...</p>
+            )}
+          </article>
           {error && <p style={{ color: "#fb7185" }}>{error}</p>}
 
           <div className="stats-grid">
@@ -2037,6 +2752,104 @@ export default function App() {
           </p>
         </section>
 
+        <section className="section insurance-section" id="insurance">
+          <span className="section-label">VERIFIED FINANCIAL DATA</span>
+          <h2>Insurance Fundamentals</h2>
+          <p className="data-status">
+            Annual insurance-company financial information. Only records
+            verified by StockAI administrators are displayed.
+          </p>
+
+          {insuranceLoading && (
+            <div className="loading-card">Loading verified insurance fundamentals...</div>
+          )}
+
+          {!insuranceLoading && insuranceError && (
+            <p className="error-message" role="alert">
+              Unable to load insurance fundamentals: {insuranceError}
+            </p>
+          )}
+
+          {!insuranceLoading && !insuranceError && insuranceRecords.length === 0 && (
+            <div className="insurance-empty-state">
+              <h3>No verified insurance fundamentals available</h3>
+              <p>
+                There are currently no records approved for public display.
+                Pending or rejected records are not shown here.
+              </p>
+            </div>
+          )}
+
+          {!insuranceLoading && !insuranceError && insuranceRecords.length > 0 && (
+            <div className="insurance-record-grid">
+              {insuranceRecords.map((record) => {
+                const amountUnit = record.amountUnit === "INR_CRORE"
+                  ? "INR crore"
+                  : record.currency || "";
+
+                const metrics = [
+                  ["Gross premiums written", record.grossPremiumsWritten, amountUnit],
+                  ["Net premium written", record.netPremiumWritten, amountUnit],
+                  ["Net premium income", record.netPremiumIncome, amountUnit],
+                  ["Profit after tax", record.profitAfterTax, amountUnit],
+                  ["Total assets", record.totalAssets, amountUnit],
+                  ["Policyholders' funds", record.policyholdersFunds, amountUnit],
+                  ["Shareholders' funds", record.shareholdersFunds, amountUnit],
+                  ["EPS", record.eps, "INR per share"],
+                ].filter(([, value]) =>
+                  value !== null && value !== undefined && value !== ""
+                );
+
+                return (
+                  <article className="insurance-record-card" key={record.id}>
+                    <div className="insurance-record-heading">
+                      <div>
+                        <h3>{record.symbol}</h3>
+                        <p className="data-status">
+                          {record.periodType || "Financial period"} | {record.reportingBasis || "Basis unavailable"}
+                        </p>
+                      </div>
+                      <span className="insurance-verified-label">
+                        Verified
+                      </span>
+                    </div>
+
+                    <p className="data-status">
+                      Period: {String(record.periodStart || "").slice(0, 10)}
+                      {" to "}
+                      {String(record.periodEnd || "").slice(0, 10)}
+                    </p>
+
+                    <div className="insurance-metrics-grid">
+                      {metrics.map(([label, value, unit]) => (
+                        <div className="insurance-metric" key={label}>
+                          <span>{label}</span>
+                          <strong>
+                            {formatValue(value)}
+                            {unit ? ` ${unit}` : ""}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+
+                    {record.sourceUrl && (
+                      <p className="data-status insurance-source">
+                        Source: {record.sourceName || "Official filing"}{" "}
+                        <a
+                          href={record.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View source
+                        </a>
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
         <section className="section" id="analysis">
           <h2>Historical Stock Chart</h2>
 
@@ -2096,27 +2909,27 @@ export default function App() {
           <div className="stats-grid">
             <Metric
               label="Total recorded investment"
-              value={formatINR(totalInvested)}
+              value={totalInvested === null ? "N/A" : formatINR(totalInvested)}
             />
             <Metric
               label="Current value (priced holdings)"
-              value={formatINR(totalCurrentValue)}
+              value={totalCurrentValue === null ? "N/A" : formatINR(totalCurrentValue)}
             />
             <Metric
               label="Profit / Loss (priced holdings)"
-              value={formatINR(totalProfitLoss)}
-              color={totalProfitLoss >= 0 ? "#34d399" : "#fb7185"}
+              value={totalProfitLoss === null ? "N/A" : formatINR(totalProfitLoss)}
+              color={totalProfitLoss === null ? "#94a3b8" : totalProfitLoss >= 0 ? "#34d399" : "#fb7185"}
             />
             <Metric
               label="Return (priced holdings)"
-              value={`${totalReturn.toFixed(2)}%`}
-              color={totalReturn >= 0 ? "#34d399" : "#fb7185"}
+              value={totalReturn === null ? "N/A" : `${totalReturn.toFixed(2)}%`}
+              color={totalReturn === null ? "#94a3b8" : totalReturn >= 0 ? "#34d399" : "#fb7185"}
             />
           </div>
 
           <p className="data-status">
-            Totals include only holdings with an available price. Values
-            may be delayed and are estimates, not executable market quotes.
+            Recorded investment includes all saved holdings. Current value, profit/loss
+            and return include only holdings with finite valuations. Quotes may be delayed and are estimates, not executable market prices.
           </p>
 
           {portfolioRows.length === 0 ? (
@@ -2151,6 +2964,32 @@ export default function App() {
                         {holding.priceAvailable
                           ? formatINR(holding.currentPrice)
                           : "Unavailable"}
+                        {holding.priceAvailable && (
+                          <div className="data-status">
+                            {holding.quoteSource === "YAHOO REGULAR MARKET PRICE"
+                              ? "Yahoo regular-market price"
+                              : holding.quoteSource === "LATEST DAILY CANDLE CLOSE"
+                                ? "Daily close fallback"
+                                : holding.quoteSource || "Quote source unavailable"}
+                          </div>
+                        )}
+                        {Number.isFinite(holding.quoteTimestamp) &&
+                          holding.quoteTimestamp > 0 && (
+                            <div className="data-status">
+                              {holding.quoteSource === "LATEST DAILY CANDLE CLOSE"
+                                ? "Daily close time: "
+                                : "Price time: "}
+                              {new Date(holding.quoteTimestamp * 1000).toLocaleString(
+                                "en-IN",
+                                {
+                                  timeZone: "Asia/Kolkata",
+                                  dateStyle: "medium",
+                                  timeStyle: "short",
+                                }
+                              )}{" "}
+                              IST
+                            </div>
+                          )}
                         {!holding.priceAvailable && (
                           <div className="data-status">
                             {holding.dataStatus}
@@ -2159,7 +2998,7 @@ export default function App() {
                       </td>
                       <td>{formatINR(holding.invested)}</td>
                       <td>
-                        {holding.priceAvailable
+                        {holding.valuationAvailable
                           ? formatINR(holding.currentValue)
                           : "N/A"}
                       </td>
@@ -2198,6 +3037,274 @@ export default function App() {
           </Suspense>
         </section>
 
+        <section className="section" id="price-alerts">
+          <span className="section-label">PERSONAL MARKET MONITORING</span>
+          <h2>Price Alerts</h2>
+          <p className="data-status">
+            Create price targets for supported stocks and manually check
+            whether the available market price has reached your target.
+          </p>
+
+          {!userSession || userSession.role !== "USER" ? (
+            <div className="loading-card">
+              <h3>Registered User Login</h3>
+              <p>
+                Sign in with an account created and activated by a StockAI
+                administrator to manage your personal price alerts.
+                Public registration is not available.
+              </p>
+
+              <form className="portfolio-form" onSubmit={handleUserLogin}>
+                <label>
+                  Email address
+                  <input
+                    type="email"
+                    required
+                    maxLength={254}
+                    autoComplete="username"
+                    value={userEmail}
+                    onChange={(event) => setUserEmail(event.target.value)}
+                    placeholder="Enter your registered email"
+                  />
+                </label>
+
+                <label>
+                  Password
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={userPassword}
+                    onChange={(event) => setUserPassword(event.target.value)}
+                    placeholder="Enter your password"
+                  />
+                </label>
+
+                <button
+                  className="primary-button"
+                  type="submit"
+                  disabled={userLoginLoading}
+                >
+                  {userLoginLoading ? "Signing in..." : "Sign in"}
+                </button>
+              </form>
+
+              {userLoginError && (
+                <p className="error-message" role="alert">
+                  {userLoginError}
+                </p>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="loading-card">
+                <div className="corporate-actions-toolbar">
+                  <div>
+                    <strong>Signed in as {userSession.email}</strong>
+                    <p className="data-status">
+                      Your alerts are associated with your registered account.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={handleUserLogout}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </div>
+
+              <div className="loading-card">
+                <h3>Create a Price Alert</h3>
+
+                <form className="portfolio-form" onSubmit={handleCreateAlert}>
+                  <label>
+                    Stock symbol
+                    <select
+                      value={alertSymbol}
+                      onChange={(event) => setAlertSymbol(event.target.value)}
+                    >
+                      <option value="BEL">BEL</option>
+                      <option value="RELIANCE">RELIANCE</option>
+                      <option value="TATAMOTORS">TATAMOTORS</option>
+                      <option value="ADANIPOWER">ADANIPOWER</option>
+                      <option value="TCS">TCS</option>
+                      <option value="SBIN">SBIN</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Trigger condition
+                    <select
+                      value={alertCondition}
+                      onChange={(event) => setAlertCondition(event.target.value)}
+                    >
+                      <option value="ABOVE">Price reaches or exceeds target</option>
+                      <option value="BELOW">Price reaches or falls below target</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Target price ({"\u20B9"})
+                    <input
+                      type="number"
+                      min="0.01"
+                      max="9999999999.99"
+                      step="0.01"
+                      required
+                      value={alertTargetPrice}
+                      onChange={(event) => setAlertTargetPrice(event.target.value)}
+                      placeholder="Enter target price"
+                    />
+                  </label>
+
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={alertSaving}
+                  >
+                    {alertSaving ? "Creating..." : "Create alert"}
+                  </button>
+                </form>
+              </div>
+
+              <div className="loading-card">
+                <div className="corporate-actions-toolbar">
+                  <div>
+                    <h3>Your Price Alerts</h3>
+                    <p className="data-status">
+                      {userAlerts.length} alert(s) belonging to your account
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={handleCheckAlerts}
+                    disabled={alertChecking || alertsLoading || userAlerts.length === 0}
+                  >
+                    {alertChecking ? "Checking prices..." : "Check prices now"}
+                  </button>
+                </div>
+
+                {alertsLoading ? (
+                  <p className="data-status">Loading your alerts...</p>
+                ) : userAlerts.length === 0 ? (
+                  <p className="data-status">
+                    You have no price alerts yet. Create one above.
+                  </p>
+                ) : (
+                  <div className="corporate-actions-table-wrap">
+                    <table className="corporate-actions-table">
+                      <thead>
+                        <tr>
+                          <th>Symbol</th>
+                          <th>Condition</th>
+                          <th>Target price</th>
+                          <th>Status</th>
+                          <th>Triggered at</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {userAlerts.map((alert) => (
+                          <tr key={alert.id}>
+                            <td><strong>{alert.symbol}</strong></td>
+                            <td>
+                              {alert.condition_type === "ABOVE"
+                                ? "At or above"
+                                : "At or below"}
+                            </td>
+                            <td>{formatINR(Number(alert.target_price))}</td>
+                            <td>
+                              {Number(alert.is_triggered) === 1
+                                ? "Triggered"
+                                : Number(alert.is_active) === 1
+                                  ? "Active"
+                                  : "Inactive"}
+                            </td>
+                            <td>
+                              {alert.triggered_at
+                                ? new Date(alert.triggered_at).toLocaleString("en-IN")
+                                : "\u2014"}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={alertBusyId === alert.id}
+                                onClick={() => handleDeleteAlert(alert)}
+                              >
+                                {alertBusyId === alert.id ? "Deleting..." : "Delete"}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {alertCheckResults.length > 0 && (
+                <div className="loading-card">
+                  <h3>Latest Price Check Results</h3>
+                  <div className="corporate-actions-table-wrap">
+                    <table className="corporate-actions-table">
+                      <thead>
+                        <tr>
+                          <th>Symbol</th>
+                          <th>Target</th>
+                          <th>Current price</th>
+                          <th>Result</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {alertCheckResults.map((result, index) => (
+                          <tr key={`${result.symbol}-${index}`}>
+                            <td>{result.symbol}</td>
+                            <td>{result.targetPrice != null ? formatINR(Number(result.targetPrice)) : "\u2014"}</td>
+                            <td>
+                              {Number.isFinite(Number(result.currentPrice)) &&
+                              result.currentPrice !== null
+                                ? formatINR(Number(result.currentPrice))
+                                : "Unavailable"}
+                            </td>
+                            <td>{result.status}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {alertsError && (
+                <p className="error-message" role="alert">
+                  {alertsError}
+                </p>
+              )}
+
+              {alertsSuccess && (
+                <p className="data-status" role="status">
+                  {alertsSuccess}
+                </p>
+              )}
+
+              <div className="corporate-actions-disclaimer">
+                <strong>Important: Manual checking only</strong>
+                <ul>
+                  <li>Price alerts are checked only when you press Check prices now.</li>
+                  <li>There is no automatic background monitoring or push notification.</li>
+                  <li>Price data availability and delays depend on the market data provider.</li>
+                  <li>Alerts are informational and do not execute buy or sell orders.</li>
+                </ul>
+              </div>
+            </>
+          )}
+        </section>
         <section className="section" id="corporate-actions">
           <h2>Corporate Actions</h2>
           <p>Track announced bonus issues and stock splits with their verification status and original sources.</p>
@@ -2234,6 +3341,268 @@ export default function App() {
                   {adminLoginLoading ? "Signing in..." : "Administrator Login"}
                 </button>
               </form>
+            )}
+            {adminUser?.role === "ADMIN" && (
+              <div style={{ marginTop: 20, paddingTop: 18, borderTop: "1px solid #334155" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <h4 style={{ margin: 0, fontSize: 15 }}>User Account Management</h4>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => loadAdminUsers()}
+                    disabled={userAccountsLoading}
+                  >
+                    {userAccountsLoading ? "Refreshing..." : "Refresh Accounts"}
+                  </button>
+                </div>
+
+                <p style={{ color: "#94a3b8", fontSize: 12, margin: "8px 0 14px" }}>
+                  Create user accounts and control access. Newly created accounts are inactive until activated.
+                </p>
+
+                <form
+                  onSubmit={handleCreateUser}
+                  style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, alignItems: "end" }}
+                >
+                  <label style={{ display: "grid", gap: 6, color: "#cbd5e1", fontSize: 13 }}>
+                    User Email
+                    <input
+                      type="email"
+                      autoComplete="off"
+                      value={newUserEmail}
+                      onChange={(event) => setNewUserEmail(event.target.value)}
+                      required
+                      maxLength={254}
+                      placeholder="user@example.com"
+                      style={{ width: "100%", padding: 10, borderRadius: 7 }}
+                    />
+                  </label>
+
+                  <label style={{ display: "grid", gap: 6, color: "#cbd5e1", fontSize: 13 }}>
+                    Temporary Password
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={newUserPassword}
+                      onChange={(event) => setNewUserPassword(event.target.value)}
+                      required
+                      minLength={12}
+                      maxLength={72}
+                      placeholder="At least 12 characters"
+                      style={{ width: "100%", padding: 10, borderRadius: 7 }}
+                    />
+                  </label>
+
+                  <button type="submit" className="primary-button" disabled={userCreationLoading}>
+                    {userCreationLoading ? "Creating..." : "Create User Account"}
+                  </button>
+                </form>
+
+                {userAccountError && (
+                  <p role="alert" style={{ color: "#fca5a5", marginTop: 12 }}>{userAccountError}</p>
+                )}
+                {userAccountSuccess && (
+                  <p role="status" style={{ color: "#86efac", marginTop: 12 }}>{userAccountSuccess}</p>
+                )}
+
+                <div style={{ marginTop: 18 }}>
+                  <h4 style={{ margin: "0 0 10px", fontSize: 14 }}>
+                    Registered User Accounts ({userAccounts.length})
+                  </h4>
+
+                  {userAccountsLoading && userAccounts.length === 0 ? (
+                    <p className="data-status">Loading user accounts...</p>
+                  ) : userAccounts.length === 0 ? (
+                    <p className="data-status">No user accounts found.</p>
+                  ) : (
+                    <div style={{ display: "grid", gap: 9 }}>
+                      {userAccounts.map((user) => {
+                        const active = Number(user.is_active) === 1;
+                        const busy = userAccountBusyId === String(user.id);
+
+                        return (
+                          <div
+                            key={user.id}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 12,
+                              flexWrap: "wrap",
+                              padding: 12,
+                              border: "1px solid #334155",
+                              borderRadius: 9,
+                              background: "rgba(15, 23, 42, 0.45)"
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <strong style={{ color: "#e2e8f0", overflowWrap: "anywhere" }}>
+                                {user.email}
+                              </strong>
+                              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 5, fontSize: 12 }}>
+                                <span style={{ color: active ? "#86efac" : "#fbbf24" }}>
+                                  {active ? "Active" : "Inactive"}
+                                </span>
+                                {user.created_at && (
+                                  <span style={{ color: "#94a3b8" }}>
+                                    Created: {new Date(user.created_at).toLocaleDateString("en-IN")}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={() => handleUserAccountStatus(user)}
+                              disabled={busy || userAccountBusyId !== null}
+                            >
+                              {busy ? "Updating..." : active ? "Deactivate" : "Activate"}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {adminUser?.role === "ADMIN" && (
+              <div style={{ marginTop: 20, padding: 18, border: "1px solid #475569", borderRadius: 12, background: "rgba(15, 23, 42, 0.55)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  <div>
+                    <h4 style={{ margin: 0, fontSize: 16 }}>Insurance Fundamentals Review</h4>
+                    <p style={{ margin: "5px 0 0", color: "#94a3b8", fontSize: 12 }}>
+                      Administrator-only queue ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Pending records require manual review
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <strong style={{ color: "#fbbf24", fontSize: 14 }}>
+                      {pendingInsuranceRecords.length} Pending
+                    </strong>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => loadPendingInsuranceRecords(adminToken)}
+                      disabled={pendingInsuranceLoading}
+                    >
+                      {pendingInsuranceLoading ? "Refreshing..." : "Refresh Queue"}
+                    </button>
+                  </div>
+                </div>
+
+                <p style={{ margin: "14px 0", padding: 10, borderRadius: 8, background: "rgba(245, 158, 11, 0.08)", color: "#fbbf24", fontSize: 12 }}>
+                  Verify figures against the original audited NSE filing before taking action. A source link alone does not establish that the figures are correct.
+                </p>
+
+                {pendingInsuranceLoading && pendingInsuranceRecords.length === 0 && (
+                  <p style={{ color: "#94a3b8" }}>Loading pending insurance records...</p>
+                )}
+
+                {pendingInsuranceError && (
+                  <p role="alert" style={{ color: "#fca5a5" }}>{pendingInsuranceError}</p>
+                )}
+
+                {!pendingInsuranceLoading && !pendingInsuranceError && pendingInsuranceRecords.length === 0 && (
+                  <p style={{ color: "#86efac" }}>No pending insurance records are currently available for review.</p>
+                )}
+
+                <div style={{ display: "grid", gap: 14 }}>
+                  {pendingInsuranceRecords.map((record) => (
+                    <article
+                      key={record.id}
+                      style={{ padding: 14, border: "1px solid #475569", borderRadius: 10, background: "rgba(2, 6, 23, 0.35)" }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <div>
+                          <strong style={{ color: "#e2e8f0", fontSize: 17 }}>{record.symbol}</strong>
+                          <span style={{ marginLeft: 9, color: "#fbbf24", fontSize: 11 }}>PENDING</span>
+                        </div>
+                        <span style={{ color: "#94a3b8", fontSize: 12 }}>
+                          Record ID: {record.id}
+                        </span>
+                      </div>
+
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 10, color: "#cbd5e1", fontSize: 12 }}>
+                        <span>Period: {record.periodStart || "\u2014"} to {record.periodEnd || "\u2014"}</span>
+                        <span>Type: {record.periodType || "\u2014"}</span>
+                        <span>Basis: {record.reportingBasis || "\u2014"}</span>
+                        <span>Unit: {record.amountUnit || record.currency || "\u2014"}</span>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 9, marginTop: 14 }}>
+                        {[
+                          ["Gross Premiums Written", record.grossPremiumsWritten],
+                          ["Net Premium Written", record.netPremiumWritten],
+                          ["Net Premium Income", record.netPremiumIncome],
+                          ["Profit After Tax", record.profitAfterTax],
+                          ["Total Assets", record.totalAssets],
+                          ["Policyholders' Funds", record.policyholdersFunds],
+                          ["Shareholders' Funds", record.shareholdersFunds],
+                          ["EPS", record.eps]
+                        ].map(([label, value]) => (
+                          <div key={label} style={{ padding: 10, borderRadius: 8, background: "rgba(51, 65, 85, 0.35)" }}>
+                            <div style={{ color: "#94a3b8", fontSize: 11 }}>{label}</div>
+                            <strong style={{ display: "block", marginTop: 5, color: "#e2e8f0", fontSize: 13, overflowWrap: "anywhere" }}>
+                              {value === null || value === undefined || value === "" ? "\u2014" : value}
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+
+                      {record.sourceUrl && (
+                        <p style={{ margin: "12px 0", fontSize: 12 }}>
+                          <a href={record.sourceUrl} target="_blank" rel="noopener noreferrer" style={{ color: "#7dd3fc" }}>
+                            Open original filing source
+                          </a>
+                        </p>
+                      )}
+
+                      <label style={{ display: "block", marginTop: 14, color: "#cbd5e1", fontSize: 12 }}>
+                        Administrator review note (10ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“1000 characters)
+                      </label>
+                      <textarea
+                        value={insuranceReviewNotes[record.id] || ""}
+                        onChange={(event) => setInsuranceReviewNotes((previous) => ({
+                          ...previous,
+                          [record.id]: event.target.value
+                        }))}
+                        minLength={10}
+                        maxLength={1000}
+                        rows={3}
+                        placeholder="Document the audited filing checks and reason for your decision..."
+                        disabled={insuranceReviewBusyId !== null}
+                        style={{ width: "100%", boxSizing: "border-box", marginTop: 7, padding: 10, borderRadius: 8, border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", resize: "vertical" }}
+                      />
+                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 12 }}>
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => handleInsuranceReview(record, "VERIFIED")}
+                          disabled={insuranceReviewBusyId !== null || !adminToken}
+                        >
+                          {insuranceReviewBusyId === record.id ? "Processing..." : "Verify Record"}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => handleInsuranceReview(record, "REJECTED")}
+                          disabled={insuranceReviewBusyId !== null || !adminToken}
+                        >
+                          Reject Record
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                {insuranceReviewError && (
+                  <p role="alert" style={{ color: "#fca5a5", marginTop: 12 }}>{insuranceReviewError}</p>
+                )}
+                {insuranceReviewSuccess && (
+                  <p role="status" style={{ color: "#86efac", marginTop: 12 }}>{insuranceReviewSuccess}</p>
+                )}
+              </div>
             )}
             {adminLoginError && <p role="alert" style={{ color: "#fca5a5" }}>{adminLoginError}</p>}
             {adminReviewError && <p role="alert" style={{ color: "#fca5a5" }}>{adminReviewError}</p>}
@@ -2354,7 +3723,7 @@ export default function App() {
                 key={status}
                 type="button"
                 className={corporateActionsFilter === status ? "primary-button" : "secondary-button"}
-                onClick={() => setCorporateActionsFilter(status)}
+                onClick={() => { setCorporateActionsFilter(status); setCorporateActionsPage(1); }}
               >
                 {status === "ALL" ? "All" : status.charAt(0) + status.slice(1).toLowerCase()}
               </button>
@@ -2369,7 +3738,7 @@ export default function App() {
                 key={type.value}
                 type="button"
                 className={corporateActionsTypeFilter === type.value ? "primary-button" : "secondary-button"}
-                onClick={() => setCorporateActionsTypeFilter(type.value)}
+                onClick={() => { setCorporateActionsTypeFilter(type.value); setCorporateActionsPage(1); }}
               >
                 {type.label}
               </button>
@@ -2384,7 +3753,7 @@ export default function App() {
                 key={source.value}
                 type="button"
                 className={corporateActionsSourceFilter === source.value ? "primary-button" : "secondary-button"}
-                onClick={() => setCorporateActionsSourceFilter(source.value)}
+                onClick={() => { setCorporateActionsSourceFilter(source.value); setCorporateActionsPage(1); }}
               >
                 {source.label}
               </button>
@@ -2464,7 +3833,7 @@ export default function App() {
             >
               {paginatedCorporateActions.length > 0 && paginatedCorporateActions.every((action) => expandedCorporateActionIds.includes(action.id)) ? "Collapse All" : "Expand All"}
             </button>
-            <div title="Review coverage = (Verified + Rejected) / Total Actions × 100. Pending actions are not counted as reviewed." style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", borderRadius: 8, background: corporateActionReviewStatus === "All actions reviewed" ? "rgba(34, 197, 94, 0.08)" : corporateActionReviewStatus === "Review not started" ? "rgba(245, 158, 11, 0.08)" : corporateActionReviewStatus === "Review in progress" ? "rgba(56, 189, 248, 0.08)" : "rgba(148, 163, 184, 0.08)", border: `1px solid ${corporateActionReviewStatus === "All actions reviewed" ? "rgba(34, 197, 94, 0.2)" : corporateActionReviewStatus === "Review not started" ? "rgba(245, 158, 11, 0.2)" : corporateActionReviewStatus === "Review in progress" ? "rgba(56, 189, 248, 0.2)" : "rgba(148, 163, 184, 0.2)"}` }}>
+            <div title="Review coverage = (Verified + Rejected) / Total Actions" style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", borderRadius: 8, background: corporateActionReviewStatus === "All actions reviewed" ? "rgba(34, 197, 94, 0.08)" : corporateActionReviewStatus === "Review not started" ? "rgba(245, 158, 11, 0.08)" : corporateActionReviewStatus === "Review in progress" ? "rgba(56, 189, 248, 0.08)" : "rgba(148, 163, 184, 0.08)", border: `1px solid ${corporateActionReviewStatus === "All actions reviewed" ? "rgba(34, 197, 94, 0.2)" : corporateActionReviewStatus === "Review not started" ? "rgba(245, 158, 11, 0.2)" : corporateActionReviewStatus === "Review in progress" ? "rgba(56, 189, 248, 0.2)" : "rgba(148, 163, 184, 0.2)"}` }}>
               <span style={{ fontSize: 11, color: "#94a3b8" }}>Review Progress</span>
               <strong style={{ fontSize: 12, color: corporateActionReviewStatus === "All actions reviewed" ? "#22c55e" : corporateActionReviewStatus === "Review not started" ? "#f59e0b" : corporateActionReviewStatus === "Review in progress" ? "#38bdf8" : "#94a3b8" }}>{corporateActionVerificationCoverage}%</strong>
               <span style={{ fontSize: 11, color: "#94a3b8" }}>({corporateActionReviewedCount}/{corporateActionCounts.total} reviewed)</span>
@@ -2475,7 +3844,7 @@ export default function App() {
             <input
               type="text"
               value={corporateActionsSearch}
-              onChange={(event) => setCorporateActionsSearch(event.target.value)}
+              onChange={(event) => { setCorporateActionsSearch(event.target.value); setCorporateActionsPage(1); }}
               placeholder="Search company symbol (e.g. HDFCBANK)"
               style={{
                 width: "100%",
@@ -2491,21 +3860,22 @@ export default function App() {
             <button
               type="button"
               className="secondary-button"
-              onClick={() => setCorporateActionsSearch("")}
+              onClick={() => { setCorporateActionsSearch(""); setCorporateActionsPage(1); }}
               disabled={!corporateActionsSearch}
             >
               Clear
             </button>
             <label style={{ color: "#9ca3af", fontSize: 13 }}>From Date</label>
-            <input type="date" aria-label="Effective date from" value={corporateActionsFromDate} onChange={(event) => setCorporateActionsFromDate(event.target.value)} style={{ padding: "10px", borderRadius: 8, border: "1px solid #3a4558", background: "#111827", color: "#ffffff" }} />
+            <input type="date" aria-label="Effective date from" value={corporateActionsFromDate} onChange={(event) => { setCorporateActionsFromDate(event.target.value); setCorporateActionsPage(1); }} style={{ padding: "10px", borderRadius: 8, border: "1px solid #3a4558", background: "#111827", color: "#ffffff" }} />
             <label style={{ color: "#9ca3af", fontSize: 13 }}>To Date</label>
-            <input type="date" aria-label="Effective date to" value={corporateActionsToDate} min={corporateActionsFromDate || undefined} onChange={(event) => setCorporateActionsToDate(event.target.value)} style={{ padding: "10px", borderRadius: 8, border: "1px solid #3a4558", background: "#111827", color: "#ffffff" }} />
+            <input type="date" aria-label="Effective date to" value={corporateActionsToDate} min={corporateActionsFromDate || undefined} onChange={(event) => { setCorporateActionsToDate(event.target.value); setCorporateActionsPage(1); }} style={{ padding: "10px", borderRadius: 8, border: "1px solid #3a4558", background: "#111827", color: "#ffffff" }} />
             <button
               type="button"
               className="secondary-button"
               onClick={() => {
                 setCorporateActionsFromDate("");
                 setCorporateActionsToDate("");
+                setCorporateActionsPage(1);
               }}
               disabled={!corporateActionsFromDate && !corporateActionsToDate}
             >
@@ -2531,7 +3901,7 @@ export default function App() {
             <p style={{ color: "#94a3b8", fontSize: 13, marginBottom: 8 }}>
               Sorted by: <strong style={{ color: "#e2e8f0" }}>
                 {corporateActionsSort.startsWith("ANNOUNCEMENT") ? "Announcement Date" : "Effective Date"}
-                {" — "}
+                {" | "}
                 {corporateActionsSort.endsWith("OLDEST") ? "Oldest First" : "Newest First"}
               </strong>
             </p>
@@ -2602,17 +3972,17 @@ export default function App() {
                       <td>
                         {action.announcementDate
                           ? new Date(action.announcementDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
-                          : "—"}
+                          : "N/A"}
                       </td>
                       <td>
                         {action.recordDate
                           ? new Date(action.recordDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
-                          : "—"}
+                          : "N/A"}
                       </td>
                       <td>
                         {action.effectiveDate
                           ? new Date(action.effectiveDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
-                          : "—"}
+                          : "N/A"}
                       </td>
                       <td>
                         <span style={{
@@ -2646,7 +4016,7 @@ export default function App() {
                       </td>
                       <td>
                         {(() => {
-                          const sourceLinks = String(action.sourceUrl || "").split(/\s+/).filter(Boolean);
+                          const sourceLinks = getSafeCorporateActionSourceLinks(action.sourceUrl);
                           return (
                             <>
                               <div style={{ marginBottom: 6, fontSize: 12 }}>
@@ -2687,7 +4057,7 @@ export default function App() {
                               border: "1px solid #334155"
                             }}>
                               <h3 style={{ margin: "0 0 14px", fontSize: 16 }}>
-                                Corporate Action Details — {action.symbol}
+                                Corporate Action Details
                               </h3>
                               <div style={{
                                 display: "grid",
@@ -2704,15 +4074,15 @@ export default function App() {
                                 </div>
                                 <div>
                                   <strong>Announcement Date</strong>
-                                  <p>{action.announcementDate ? new Date(action.announcementDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</p>
+                                  <p>{action.announcementDate ? new Date(action.announcementDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "N/A"}</p>
                                 </div>
                                 <div>
                                   <strong>Record Date</strong>
-                                  <p>{action.recordDate ? new Date(action.recordDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</p>
+                                  <p>{action.recordDate ? new Date(action.recordDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "N/A"}</p>
                                 </div>
                                 <div>
                                   <strong>Effective Date</strong>
-                                  <p>{action.effectiveDate ? new Date(action.effectiveDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</p>
+                                  <p>{action.effectiveDate ? new Date(action.effectiveDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "N/A"}</p>
                                 </div>
                                 <div>
                                   <strong>Verification Status</strong>
@@ -2752,13 +4122,17 @@ export default function App() {
                                 <strong>Source Name</strong>
                                 <p>{action.sourceName || "Source name unavailable"}</p>
                                 <strong>Original Source Links</strong>
-                                {String(action.sourceUrl || "").split(/\s+/).filter(Boolean).map((url, index) => (
+                                {getSafeCorporateActionSourceLinks(action.sourceUrl).length > 0 ? getSafeCorporateActionSourceLinks(action.sourceUrl).map((url, index) => (
                                   <p key={`${action.id}-detail-source-${index}`} style={{ margin: "6px 0" }}>
                                     <a href={url} target="_blank" rel="noreferrer">
                                       View Original Source {index + 1}
                                     </a>
                                   </p>
-                                ))}
+                                )) : (
+                                  <p style={{ color: "#94a3b8", fontSize: 13, margin: "6px 0" }}>
+                                    No safe source links available.
+                                  </p>
+                                )}
                                 <button
                                   type="button"
                                   className="secondary-button"
@@ -2768,18 +4142,18 @@ export default function App() {
                                       `Company: ${action.symbol}`,
                                       `Action Type: ${action.actionType}`,
                                       `Ratio: ${action.ratioNumerator}:${action.ratioDenominator}`,
-                                      `Announcement Date: ${action.announcementDate ? new Date(action.announcementDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}`,
-                                      `Record Date: ${action.recordDate ? new Date(action.recordDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}`,
-                                      `Effective Date: ${action.effectiveDate ? new Date(action.effectiveDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}`,
+                                      `Announcement Date: ${action.announcementDate ? new Date(action.announcementDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "N/A"}`,
+                                      `Record Date: ${action.recordDate ? new Date(action.recordDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "N/A"}`,
+                                      `Effective Date: ${action.effectiveDate ? new Date(action.effectiveDate).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "N/A"}`,
                                       `Verification Status: ${action.verificationStatus || "UNKNOWN"}`,
                                       `Source Name: ${action.sourceName || "Unavailable"}`,
-                                      `Source URLs: ${String(action.sourceUrl || "").split(/\s+/).filter(Boolean).join(", ") || "Unavailable"}`
+                                      `Source URLs: ${getSafeCorporateActionSourceLinks(action.sourceUrl).join(", ") || "Unavailable"}`
                                     ].join("\n");
                                     try {
                                       await navigator.clipboard.writeText(details);
                                       setCopiedCorporateActionId(action.id);
                                       window.setTimeout(() => setCopiedCorporateActionId(null), 2000);
-                                    } catch (error) {
+                                    } catch {
                                       window.alert("Unable to copy details. Please check clipboard permissions.");
                                     }
                                   }}
@@ -2817,9 +4191,9 @@ export default function App() {
                 </select>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <button type="button" className="secondary-button" onClick={() => { setExpandedCorporateActionIds([]); setCorporateActionsPage((page) => Math.max(1, page - 1)); }} disabled={corporateActionsPage <= 1}>Previous</button>
-                <span style={{ color: "#9ca3af", fontSize: 13 }}>Page {corporateActionsPage} of {corporateActionsTotalPages}</span>
-                <button type="button" className="secondary-button" onClick={() => { setExpandedCorporateActionIds([]); setCorporateActionsPage((page) => Math.min(corporateActionsTotalPages, page + 1)); }} disabled={corporateActionsPage >= corporateActionsTotalPages}>Next</button>
+                <button type="button" className="secondary-button" onClick={() => { setExpandedCorporateActionIds([]); setCorporateActionsPage((page) => Math.max(1, page - 1)); }} disabled={effectiveCorporateActionsPage <= 1}>Previous</button>
+                <span style={{ color: "#9ca3af", fontSize: 13 }}>Page {effectiveCorporateActionsPage} of {corporateActionsTotalPages}</span>
+                <button type="button" className="secondary-button" onClick={() => { setExpandedCorporateActionIds([]); setCorporateActionsPage((page) => Math.min(corporateActionsTotalPages, page + 1)); }} disabled={effectiveCorporateActionsPage >= corporateActionsTotalPages}>Next</button>
               </div>
             </div>
           )}
@@ -2844,10 +4218,20 @@ export default function App() {
             type="button"
             className="primary-button"
             style={{ marginTop: 12, marginBottom: 18, border: 0, cursor: "pointer" }}
-            onClick={loadSentiment}
+            onClick={() => {
+              if (newsFilter === "company") {
+                setNewsRefreshKey((current) => current + 1);
+              } else {
+                loadSentiment();
+              }
+            }}
             disabled={sentimentLoading}
           >
-            {sentimentLoading ? "Analyzing..." : "Analyze Market Sentiment"}
+            {sentimentLoading
+              ? "Analyzing..."
+              : newsFilter === "company"
+                ? "Analyze Company Sentiment"
+                : "Analyze Market Sentiment"}
           </button>
 
 

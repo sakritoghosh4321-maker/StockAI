@@ -1,26 +1,35 @@
 {
-  "name": "server",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "node --test eps-corporate-action.test.js eps-corporate-action.integration.test.js auth.integration.test.js corporate-actions.integration.test.js"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
-  "dependencies": {
-    "bcryptjs": "^3.0.3",
-    "cors": "^2.8.6",
-    "csv-parse": "^7.0.3",
-    "dotenv": "^18.0.4",
-    "express": "^5.2.1",
-    "fast-xml-parser": "^5.11.2",
-    "jsonwebtoken": "^9.0.3",
-    "mysql2": "^3.24.4"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
-  }
+    "name":  "server",
+    "version":  "1.0.0",
+    "description":  "",
+    "main":  "index.js",
+    "scripts":  {
+                    "test":  "node --test eps-corporate-action.test.js eps-corporate-action.integration.test.js auth.integration.test.js auth.users.integration.test.js corporate-actions.integration.test.js news.sentiment.test.js alerts.integration.test.js screener.integration.test.js insurance.integration.test.js market-holidays.test.js market-status.test.js insurance-fund-mapping.test.js",
+                    "start":  "node server.js",
+                    "dev":  "nodemon server.js"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "type":  "commonjs",
+    "dependencies":  {
+                         "bcryptjs":  "^3.0.3",
+                         "cors":  "^2.8.6",
+                         "csv-parse":  "^7.0.3",
+                         "dotenv":  "^18.0.4",
+                         "express":  "^5.2.1",
+                         "express-rate-limit":  "^8.7.5",
+                         "fast-xml-parser":  "^5.11.2",
+                         "helmet":  "^8.3.0",
+                         "jsonwebtoken":  "^9.0.3",
+                         "mysql2":  "^3.24.4"
+                     },
+    "devDependencies":  {
+                            "nodemon":  "^3.1.14"
+                        },
+    "overrides":  {
+                      "minimatch":  "^11.0.1"
+                  }
 }

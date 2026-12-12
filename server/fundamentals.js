@@ -176,6 +176,10 @@ router.get("/:symbol", async (req, res) => {
             .trim()
             .toUpperCase();
 
+        const exchange = String(req.query.exchange || "NSE")
+            .trim()
+            .toUpperCase();
+
         if (!/^[A-Z0-9.-]{1,30}$/.test(symbol)) {
             return res.status(400).json({
                 status: "error",
@@ -183,6 +187,40 @@ router.get("/:symbol", async (req, res) => {
             });
         }
 
+        if (!["NSE", "BSE"].includes(exchange)) {
+            return res.status(400).json({
+                status: "error",
+                message: "Invalid exchange. Use NSE or BSE."
+            });
+        }
+
+        // Confirm that this symbol has an active listing
+        // on the exchange requested by the frontend.
+        const [listings] = await pool.execute(
+            `SELECT
+                id,
+                symbol,
+                exchange,
+                isin,
+                listing_status
+             FROM exchange_directory
+             WHERE symbol = ?
+               AND exchange = ?
+               AND listing_status = 'ACTIVE'
+             ORDER BY id ASC
+             LIMIT 1`,
+            [symbol, exchange]
+        );
+
+        if (listings.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                message: `No active ${exchange} listing was found for ${symbol}.`
+            });
+        }
+
+        // Fundamentals belong to the company symbol, not
+        // to a separate NSE or BSE financial record.
         const [rows] = await pool.execute(
             `SELECT
                 symbol,
@@ -307,11 +345,12 @@ router.get("/:symbol", async (req, res) => {
             }
         }
 
-        res.json({
+        return res.json({
             status: "success",
             dataStatus,
             source: "StockAI MySQL fundamentals records",
             symbol,
+            exchange,
             count: rows.length,
             verifiedCount,
             pendingCount,
@@ -322,7 +361,7 @@ router.get("/:symbol", async (req, res) => {
     } catch (error) {
         console.error("Fundamentals API Error:", error.message);
 
-        res.status(500).json({
+        return res.status(500).json({
             status: "error",
             message: "Unable to retrieve company fundamentals."
         });

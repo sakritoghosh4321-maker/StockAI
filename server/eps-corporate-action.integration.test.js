@@ -1,4 +1,4 @@
-﻿const test = require("node:test");
+const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
@@ -7,6 +7,16 @@ let corporateActionQuery = "";
 
 const mockPool = {
     async execute(sql) {
+        if (sql.includes("FROM exchange_directory")) {
+            return [[{
+                id: 1,
+                symbol: "HDFCBANK",
+                exchange: "NSE",
+                isin: "INE040A01034",
+                listing_status: "ACTIVE"
+            }], []];
+        }
+
         if (sql.includes("FROM company_fundamentals")) {
             return [[
                 {
@@ -99,7 +109,8 @@ async function callProductionRoute(status) {
     let response;
 
     const req = {
-        params: { symbol: "HDFCBANK" }
+        params: { symbol: "HDFCBANK" },
+        query: { exchange: "NSE" }
     };
 
     const res = {
@@ -161,4 +172,3 @@ test("Production route leaves EPS unchanged without corporate actions", async ()
     assert.equal(adjustment.adjustmentFactor, 1);
     assert.equal(Number(adjustment.adjustedPreviousEPS), 92.81);
 });
-

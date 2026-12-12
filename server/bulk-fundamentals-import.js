@@ -3,17 +3,54 @@ const pool = require("./db");
 
 const REVIEW_FILE = "./bulk-fundamentals-import-review-2026-03-31.json";
 const APPROVAL_FILE = "./bulk-fundamentals-approved-symbols-2026-03-31.json";
+const PREVIEW_FILE = "./bulk-fundamentals-preview-2026-03-31.json";
 
 const APPLY = process.argv.includes("--apply");
 
-function readJsonFile(path) {
-    const content = fs.readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+function readJsonFile(filePath) {
+    const content = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
     return JSON.parse(content);
+}
+
+function isTrustedNseSourceUrl(value) {
+    if (typeof value !== "string") return false;
+
+    try {
+        const url = new URL(value);
+        return (
+            url.protocol === "https:" &&
+            ["nsearchives.nseindia.com", "nsearchives.nseindia.in"]
+                .includes(url.hostname.toLowerCase()) &&
+            url.pathname.startsWith("/corporate/xbrl/") &&
+            !url.username &&
+            !url.password
+        );
+    } catch {
+        return false;
+    }
+}
+
+function sameRecord(reviewRecord, previewRecord) {
+    const a = reviewRecord;
+    const b = previewRecord.record;
+
+    return (
+        previewRecord.status === "READY_FOR_REVIEW" &&
+        b &&
+        a.symbol === b.symbol &&
+        a.isin === b.isin &&
+        a.sourceUrl === b.sourceUrl &&
+        a.filingCreated === b.filingCreated &&
+        a.periodEnd === b.periodEnd &&
+        a.periodType === b.periodType &&
+        a.reportingBasis === b.reportingBasis
+    );
 }
 
 async function main() {
     const review = readJsonFile(REVIEW_FILE);
     const approval = readJsonFile(APPROVAL_FILE);
+    const preview = readJsonFile(PREVIEW_FILE);
 
     if (
         review.periodEnd !== "2026-03-31" ||
@@ -34,46 +71,76 @@ async function main() {
         throw new Error("Approval file is invalid.");
     }
 
-    const approvedSymbols = [...new Set(
-        approval.approvedSymbols.map(s => String(s).trim().toUpperCase())
-    )];
+    if (!Array.isArray(preview.allResults)) {
+        throw new Error("Latest preview is missing allResults.");
+    }
 
-    const reviewRecords = [
-        ...(review.eligibleForApproval || []),
-        ...(review.manualReview || [])
-    ];
+    const approvedSymbols = approval.approvedSymbols.map(
+        s => String(s).trim().toUpperCase()
+    );
+
+    if (
+        approvedSymbols.some(s => !s) ||
+        new Set(approvedSymbols).size !== approvedSymbols.length
+    ) {
+        throw new Error("Approval file contains blank or duplicate symbols.");
+    }
+
+    const eligibleRecords = review.eligibleForApproval || [];
+    const manualRecords = review.manualReview || [];
+
+    if (!Array.isArray(eligibleRecords) || !Array.isArray(manualRecords)) {
+        throw new Error("Review classifications are invalid.");
+    }
 
     const selected = [];
 
     for (const symbol of approvedSymbols) {
-        const matches = reviewRecords.filter(
-            r => String(r.symbol).toUpperCase() === symbol
+        const manualMatches = manualRecords.filter(
+            r => String(r.symbol).trim().toUpperCase() === symbol
         );
 
-        if (matches.length !== 1) {
+        if (manualMatches.length > 0) {
+            throw new Error(`${symbol} is classified for manual review.`);
+        }
+
+        const eligibleMatches = eligibleRecords.filter(
+            r => String(r.symbol).trim().toUpperCase() === symbol
+        );
+
+        if (eligibleMatches.length !== 1) {
             throw new Error(
-                `Expected exactly one reviewed record for ${symbol}; found ${matches.length}.`
+                `${symbol}: expected exactly one eligible record; found ${eligibleMatches.length}.`
             );
         }
 
-        const r = matches[0];
+        const r = eligibleMatches[0];
+
+        const previewMatches = preview.allResults.filter(
+            x => String(x.record?.symbol || "").trim().toUpperCase() === symbol
+        );
+
+        if (previewMatches.length !== 1 || !sameRecord(r, previewMatches[0])) {
+            throw new Error(
+                `${symbol} does not match exactly one READY_FOR_REVIEW record in the latest preview.`
+            );
+        }
 
         if ((r.manualReviewWarnings || []).length > 0) {
-            throw new Error(
-                `${symbol} has manual-review warnings and cannot be imported.`
-            );
+            throw new Error(`${symbol} has manual-review warnings.`);
         }
 
         if (
             !r.sourceUrl ||
-            !r.sourceUrl.startsWith("https://nsearchives.nseindia.com/") ||
+            !isTrustedNseSourceUrl(r.sourceUrl) ||
             r.periodEnd !== approval.periodEnd ||
             r.periodType !== approval.periodType ||
             r.reportingBasis !== approval.reportingBasis ||
             r.currency !== "INR" ||
             r.amountUnit !== "INR_CRORE" ||
             !r.isin ||
-            !r.matchedExchanges?.length
+            !Array.isArray(r.matchedExchanges) ||
+            !r.matchedExchanges.length
         ) {
             throw new Error(`${symbol} failed source or identity validation.`);
         }
@@ -110,7 +177,7 @@ async function main() {
          FROM company_fundamentals
          WHERE period_type = ?
            AND reporting_basis = ?
-           AND period_end = ?`,
+           AND DATE(period_end) = ?`,
         [approval.periodType, approval.reportingBasis, approval.periodEnd]
     );
 
@@ -118,12 +185,12 @@ async function main() {
         existing.map(r => String(r.symbol).toUpperCase())
     );
 
-    const candidates = selected.filter(
-        r => !existingSymbols.has(String(r.symbol).toUpperCase())
-    );
-
     const alreadyPresent = selected.filter(
         r => existingSymbols.has(String(r.symbol).toUpperCase())
+    );
+
+    const candidates = selected.filter(
+        r => !existingSymbols.has(String(r.symbol).toUpperCase())
     );
 
     console.log("\n========== APPROVED FUNDAMENTALS IMPORT ==========");
@@ -133,43 +200,43 @@ async function main() {
     console.log("Already present:", alreadyPresent.length);
     console.log("New import candidates:", candidates.length);
 
-    console.table(candidates.map(r => ({
-        symbol: r.symbol,
-        revenue: r.revenue,
-        netProfit: r.netProfit,
-        eps: r.eps,
-        totalAssets: r.totalAssets,
-        totalDebt: r.totalDebt,
-        shareholdersEquity: r.shareholdersEquity,
-        operatingCashFlow: r.operatingCashFlow
-    })));
+    if (alreadyPresent.length) {
+        console.log("\nAlready present:");
+        console.table(alreadyPresent.map(r => ({ symbol: r.symbol })));
+    }
+
+    if (candidates.length) {
+        console.log("\nNew candidates:");
+        console.table(candidates.map(r => ({
+            symbol: r.symbol,
+            revenue: r.revenue,
+            netProfit: r.netProfit,
+            eps: r.eps
+        })));
+    }
 
     if (!APPLY) {
-        console.log("\nDRY RUN ONLY.");
-        console.log("No database records inserted, updated or deleted.");
-        await pool.end();
+        console.log("\nDRY RUN ONLY. No database records inserted, updated or deleted.");
         return;
     }
 
     if (alreadyPresent.length) {
-        throw new Error(
-            "An approved record already exists. Refusing to import."
-        );
+        throw new Error("Approved records already exist. Refusing to import.");
     }
 
     if (candidates.length !== approvedSymbols.length) {
-        throw new Error("Candidate count does not match approved symbol count.");
+        throw new Error("Candidate count mismatch. Refusing to import.");
     }
 
     const connection = await pool.getConnection();
 
-    let inserted = 0;
-
     try {
         await connection.beginTransaction();
 
+        let inserted = 0;
+
         for (const r of candidates) {
-            await connection.execute(
+            await connection.query(
                 `INSERT INTO company_fundamentals (
                     symbol, period_type, reporting_basis, period_end,
                     currency, amount_unit, revenue, net_profit, eps,
@@ -178,22 +245,10 @@ async function main() {
                     verification_status
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
-                    r.symbol,
-                    approval.periodType,
-                    approval.reportingBasis,
-                    approval.periodEnd,
-                    r.currency,
-                    r.amountUnit,
-                    r.revenue,
-                    r.netProfit,
-                    r.eps,
-                    r.totalAssets,
-                    r.totalDebt,
-                    r.shareholdersEquity,
-                    r.operatingCashFlow,
-                    r.sourceName,
-                    r.sourceUrl,
-                    "PENDING"
+                    r.symbol, r.periodType, r.reportingBasis, r.periodEnd,
+                    r.currency, r.amountUnit, r.revenue, r.netProfit, r.eps,
+                    r.totalAssets, r.totalDebt, r.shareholdersEquity,
+                    r.operatingCashFlow, r.sourceName, r.sourceUrl, "PENDING"
                 ]
             );
 
@@ -212,13 +267,15 @@ async function main() {
         throw error;
     } finally {
         connection.release();
-        await pool.end();
     }
 }
 
-main().catch(async error => {
-    console.error("\nIMPORT ERROR:", error.message);
-    await pool.end();
-    process.exitCode = 1;
-});
+main()
+    .catch(error => {
+        console.error("\nIMPORT ERROR:", error.message);
+        process.exitCode = 1;
+    })
+    .finally(async () => {
+        await pool.end();
+    });
 

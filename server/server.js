@@ -1,14 +1,23 @@
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const pool = require("./db");
 const newsRouter = require("./news");
 const fundamentalsRouter = require("./fundamentals");
+const screenerRouter = require("./screener");
+const insuranceRouter = require("./insurance");
 const corporateActionsRouter = require("./corporate-actions");
 const authRouter = require("./auth");
+const { authenticateToken } = require("./auth-middleware");
+const createAlertsRouter = require("./alerts");
+const { getMarketStatus } = require("./market-status");
 
 const app = express();
-const PORT = 5000;
+const PORT = Number(process.env.PORT || 5000);
 
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+    throw new Error("Invalid PORT configuration. PORT must be an integer between 1 and 65535.");
+}
 // =====================================
 // EXCHANGE-AWARE PROVIDER SYMBOL RESOLVER
 // =====================================
@@ -82,8 +91,43 @@ async function resolveExchangeProviderSymbol(symbol, exchange = "NSE") {
 }
 
 
+app.use(helmet());
 app.use(express.json());
-app.use(cors());
+const isProduction = process.env.NODE_ENV === "production";
+
+const defaultAllowedOrigins = isProduction ? [] : [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173"
+];
+
+const configuredAllowedOrigins = String(process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map(origin => origin.trim())
+    .filter(Boolean);
+
+if (isProduction && configuredAllowedOrigins.length === 0) {
+    throw new Error("CORS_ORIGIN must contain the deployed frontend origin in production.");
+}
+
+const allowedOrigins = new Set([
+    ...defaultAllowedOrigins,
+    ...configuredAllowedOrigins
+]);
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin)) {
+            return callback(null, true);
+        }
+
+        return callback(null, false);
+    },
+    allowedHeaders: ["Content-Type", "Authorization"],
+    optionsSuccessStatus: 204
+}));
 app.use("/api/auth", authRouter);
 
 
@@ -93,6 +137,8 @@ app.use("/api/auth", authRouter);
 
 app.use("/api/news", newsRouter);
 app.use("/api/fundamentals", fundamentalsRouter);
+app.use("/api/screener", screenerRouter);
+app.use("/api/insurance", insuranceRouter);
 app.use("/api/corporate-actions", corporateActionsRouter);
 
 
@@ -124,7 +170,31 @@ app.get("/api/health", (req, res) => {
    MARKET DASHBOARD API
 ===================================== */
 
+app.get("/api/market-status", (req, res) => {
+    const exchange = String(req.query.exchange || "NSE").trim().toUpperCase();
+
+    if (!["NSE", "BSE"].includes(exchange)) {
+        return res.status(400).json({
+            status: "error",
+            message: "Exchange must be NSE or BSE."
+        });
+    }
+
+    return res.json({
+        status: "success",
+        marketStatus: getMarketStatus(exchange)
+    });
+});
+
 app.get("/api/market", async (req, res) => {
+    const exchange = String(req.query.exchange || "NSE").trim().toUpperCase();
+
+    if (!["NSE", "BSE"].includes(exchange)) {
+        return res.status(400).json({
+            status: "error",
+            message: "Exchange must be NSE or BSE."
+        });
+    }
     const indexSymbols = [
         { name: "NIFTY 50", symbol: "^NSEI" },
         { name: "SENSEX", symbol: "^BSESN" },
@@ -160,34 +230,58 @@ app.get("/api/market", async (req, res) => {
             const timestamps = chart?.timestamp || [];
             const closes = chart?.indicators?.quote?.[0]?.close || [];
 
+            if (!chart) {
+                throw new Error("No chart data returned");
+            }
+
             const valid = timestamps
                 .map((timestamp, i) => ({ timestamp, close: closes[i] }))
-                .filter(point => Number.isFinite(point.close));
+                .filter(point =>
+                    Number.isFinite(point.timestamp) &&
+                    Number.isFinite(point.close)
+                );
 
             if (valid.length === 0) {
                 throw new Error("No closing prices returned");
             }
 
             const latest = valid[valid.length - 1];
-            const previous = valid.length > 1 ? valid[valid.length - 2] : null;
-            const change = previous ? latest.close - previous.close : null;
+            const previous = valid.length > 1
+                ? valid[valid.length - 2]
+                : null;
+
+            const hasLiveQuote = Number.isFinite(chart.meta?.regularMarketPrice);
+            const quotePrice = hasLiveQuote
+                ? chart.meta.regularMarketPrice
+                : latest.close;
+
+            const change = previous
+                ? quotePrice - previous.close
+                : null;
+
+            const quoteTimestamp = Number.isFinite(chart.meta?.regularMarketTime)
+                ? chart.meta.regularMarketTime
+                : latest.timestamp;
 
             return {
                 name: item.name,
                 symbol: item.symbol,
-                value: Number(latest.close.toFixed(2)),
-                price: Number(latest.close.toFixed(2)),
+                value: Number(quotePrice.toFixed(2)),
+                price: Number(quotePrice.toFixed(2)),
                 change: change === null ? null : Number(change.toFixed(2)),
                 changePercent: previous && previous.close !== 0
                     ? Number(((change / previous.close) * 100).toFixed(2))
                     : null,
                 currency: chart.meta?.currency || "INR",
                 providerSymbol,
-                timestamp: latest.timestamp,
-                regularMarketTime: Number.isFinite(chart.meta?.regularMarketTime)
-                    ? chart.meta.regularMarketTime
-                    : latest.timestamp,
-                dataStatus: "PROVIDER DATA"
+                timestamp: quoteTimestamp,
+                regularMarketTime: quoteTimestamp,
+                quoteSource: hasLiveQuote
+                    ? "YAHOO REGULAR MARKET PRICE"
+                    : "LATEST DAILY CANDLE CLOSE",
+                dataStatus: hasLiveQuote
+                    ? "PROVIDER DATA"
+                    : "PROVIDER DATA - DAILY CLOSE FALLBACK"
             };
         } catch (error) {
             return {
@@ -198,6 +292,9 @@ app.get("/api/market", async (req, res) => {
                 change: null,
                 changePercent: null,
                 providerSymbol,
+                timestamp: null,
+                regularMarketTime: null,
+                quoteSource: null,
                 dataStatus: "UNAVAILABLE",
                 error: error.message
             };
@@ -235,11 +332,7 @@ app.get("/api/market", async (req, res) => {
             unchanged: availableStocks.filter(item => item.change === 0).length,
             totalTracked: availableStocks.length
         },
-        marketStatus: {
-            market: "Indian Equity Market",
-            status: "Check exchange hours separately",
-            lastUpdated: new Date().toISOString()
-        },
+        marketStatus: getMarketStatus(exchange),
         stockData: stocks
     });
 });
@@ -369,7 +462,7 @@ app.get("/api/companies/:symbol", async (req, res) => {
             console.error("Company Profile Quote Error:", quoteError);
         }
 
-        return res.json({
+return res.json({
             status: "success",
             dataStatus: quote
                 ? "DATABASE COMPANY PROFILE + YAHOO FINANCE PROVIDER QUOTE"
@@ -1464,17 +1557,18 @@ app.get("/api/financial-analysis/:symbol", async (req, res) => {
         });
     }
 });
+
 /* =====================================
    COMPANY SEARCH API
 ===================================== */
 
 app.get("/api/companies", async (req, res) => {
-
     try {
+        const search = String(req.query.search || "").trim();
+        const searchValue = `%${search}%`;
 
-        const search = req.query.search || "";
-
-        const sql = `
+        const [companies] = await pool.query(
+            `
             SELECT
                 id,
                 name,
@@ -1484,41 +1578,66 @@ app.get("/api/companies", async (req, res) => {
                 change_amount AS \`change\`,
                 change_percent AS changePercent
             FROM companies
-            WHERE name LIKE ? OR symbol LIKE ?
+            WHERE symbol <> 'TATAMOTORS'
+              AND (name LIKE ? OR symbol LIKE ?)
+
+            UNION ALL
+
+            SELECT
+                MIN(ed.id) AS id,
+                COALESCE(
+                    MAX(
+                        CASE
+                            WHEN ed.exchange = 'NSE'
+                            THEN ed.company_name
+                        END
+                    ),
+                    MIN(ed.company_name)
+                ) AS name,
+                ed.symbol,
+                MIN(ed.sector) AS sector,
+                0 AS price,
+                0 AS \`change\`,
+                0 AS changePercent
+            FROM exchange_directory ed
+            WHERE ed.listing_status = 'ACTIVE'
+              AND ed.symbol <> 'TATAMOTORS'
+              AND (ed.company_name LIKE ? OR ed.symbol LIKE ?)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM companies c
+                  WHERE c.symbol = ed.symbol
+                    AND c.symbol <> 'TATAMOTORS'
+              )
+            GROUP BY
+                ed.symbol,
+                ed.isin
             ORDER BY name ASC
-        `;
-
-        const searchValue = `%${search}%`;
-
-        const [companies] = await pool.query(
-            sql,
+            `,
             [
+                searchValue,
+                searchValue,
                 searchValue,
                 searchValue
             ]
         );
 
-        res.json({
+
+        return res.json({
             status: "success",
-            dataStatus: "DATABASE",
+            dataStatus: "DATABASE_AND_EXCHANGE_DIRECTORY",
             total: companies.length,
-            companies: companies
+            companies
         });
 
     } catch (error) {
+        console.error("Companies API Error:", error.message);
 
-        console.error(
-            "Companies API Error:",
-            error.message
-        );
-
-        res.status(500).json({
+        return res.status(500).json({
             status: "error",
             message: "Unable to fetch companies from MySQL database."
         });
-
     }
-
 });
 
 
@@ -1531,262 +1650,7 @@ app.get("/api/companies", async (req, res) => {
    HISTORICAL STOCK PRICE API
 ===================================== */
 
-/* =====================================
-   STOCK PRICE ALERTS API
-===================================== */
-
-const allowedAlertSymbols = [
-    "RELIANCE",
-    "TATAMOTORS",
-    "BEL",
-    "ADANIPOWER",
-    "TCS",
-    "SBIN"
-];
-
-// GET: List saved price alerts
-app.get("/api/alerts", async (req, res) => {
-    try {
-        const [alerts] = await pool.execute(
-            `SELECT id, symbol, condition_type, target_price,
-                    is_active, is_triggered, triggered_at, created_at
-             FROM stock_alerts
-             ORDER BY created_at DESC`
-        );
-
-        res.json({
-            status: "success",
-            total: alerts.length,
-            alerts
-        });
-    } catch (error) {
-        console.error("Get Alerts Error:", error.message);
-
-        res.status(500).json({
-            status: "error",
-            message: "Unable to load price alerts."
-        });
-    }
-});
-
-// POST: Create a price alert
-app.post("/api/alerts", async (req, res) => {
-    try {
-        const symbol = String(req.body.symbol || "")
-            .trim()
-            .toUpperCase();
-
-        const conditionType = String(req.body.condition_type || "")
-            .trim()
-            .toUpperCase();
-
-        const targetPrice = Number(req.body.target_price);
-
-        if (!allowedAlertSymbols.includes(symbol)) {
-            return res.status(400).json({
-                status: "error",
-                message: "Unsupported stock symbol."
-            });
-        }
-
-        if (!["ABOVE", "BELOW"].includes(conditionType)) {
-            return res.status(400).json({
-                status: "error",
-                message: "Condition must be ABOVE or BELOW."
-            });
-        }
-
-        if (
-            !Number.isFinite(targetPrice) ||
-            targetPrice <= 0 ||
-            targetPrice > 9999999999.99
-        ) {
-            return res.status(400).json({
-                status: "error",
-                message: "Enter a valid positive target price."
-            });
-        }
-
-        const [result] = await pool.execute(
-            `INSERT INTO stock_alerts
-                (symbol, condition_type, target_price)
-             VALUES (?, ?, ?)`,
-            [symbol, conditionType, targetPrice]
-        );
-
-        res.status(201).json({
-            status: "success",
-            message: "Price alert created successfully.",
-            id: result.insertId
-        });
-    } catch (error) {
-        console.error("Create Alert Error:", error.message);
-
-        res.status(500).json({
-            status: "error",
-            message: "Unable to create the price alert."
-        });
-    }
-});
-
-// DELETE: Remove a saved price alert
-app.delete("/api/alerts/:id", async (req, res) => {
-    try {
-        const id = Number(req.params.id);
-
-        if (!Number.isSafeInteger(id) || id <= 0) {
-            return res.status(400).json({
-                status: "error",
-                message: "Invalid alert ID."
-            });
-        }
-
-        const [result] = await pool.execute(
-            "DELETE FROM stock_alerts WHERE id = ?",
-            [id]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({
-                status: "error",
-                message: "Alert not found."
-            });
-        }
-
-        res.json({
-            status: "success",
-            message: "Price alert deleted successfully."
-        });
-    } catch (error) {
-        console.error("Delete Alert Error:", error.message);
-
-        res.status(500).json({
-            status: "error",
-            message: "Unable to delete the price alert."
-        });
-    }
-});
-
-/* =====================================
-   CHECK STOCK PRICE ALERTS API
-===================================== */
-
-app.get("/api/alerts/check", async (req, res) => {
-    try {
-        // Get current prices from the existing market dashboard API.
-        const marketResponse = await fetch(
-            `http://127.0.0.1:${PORT}/api/market`,
-            { signal: AbortSignal.timeout(25000) }
-        );
-
-        if (!marketResponse.ok) {
-            throw new Error("Market API could not provide prices.");
-        }
-
-        const marketData = await marketResponse.json();
-
-        if (
-            marketData.status !== "success" ||
-            !Array.isArray(marketData.stockData)
-        ) {
-            throw new Error("Invalid market API response.");
-        }
-
-        const pricesBySymbol = new Map();
-
-        for (const stock of marketData.stockData) {
-            const price = Number(stock.price);
-
-            // Ignore missing, unavailable, or invalid prices.
-            if (
-                stock.dataStatus === "PROVIDER DATA" &&
-                Number.isFinite(price) &&
-                price > 0
-            ) {
-                pricesBySymbol.set(stock.symbol, price);
-            }
-        }
-
-        // Load active alerts that have not triggered yet.
-        const [alerts] = await pool.execute(
-            `SELECT id, symbol, condition_type, target_price
-             FROM stock_alerts
-             WHERE is_active = TRUE
-               AND is_triggered = FALSE`
-        );
-
-        const results = [];
-
-        for (const alert of alerts) {
-            const currentPrice = pricesBySymbol.get(alert.symbol);
-            const targetPrice = Number(alert.target_price);
-
-            if (currentPrice === undefined) {
-                results.push({
-                    id: alert.id,
-                    symbol: alert.symbol,
-                    status: "PRICE_UNAVAILABLE",
-                    message: "A valid provider price is unavailable."
-                });
-                continue;
-            }
-
-            const triggered =
-                alert.condition_type === "ABOVE"
-                    ? currentPrice >= targetPrice
-                    : currentPrice <= targetPrice;
-
-            if (!triggered) {
-                results.push({
-                    id: alert.id,
-                    symbol: alert.symbol,
-                    currentPrice,
-                    targetPrice,
-                    condition: alert.condition_type,
-                    status: "PENDING"
-                });
-                continue;
-            }
-
-            // Mark the alert as triggered only once.
-            const [updateResult] = await pool.execute(
-                `UPDATE stock_alerts
-                 SET is_triggered = TRUE,
-                     triggered_at = CURRENT_TIMESTAMP
-                 WHERE id = ?
-                   AND is_active = TRUE
-                   AND is_triggered = FALSE`,
-                [alert.id]
-            );
-
-            results.push({
-                id: alert.id,
-                symbol: alert.symbol,
-                currentPrice,
-                targetPrice,
-                condition: alert.condition_type,
-                status: updateResult.affectedRows > 0
-                    ? "TRIGGERED"
-                    : "ALREADY_TRIGGERED"
-            });
-        }
-
-        res.json({
-            status: "success",
-            provider: marketData.provider,
-            checkedAt: new Date().toISOString(),
-            checkedAlerts: results.length,
-            results
-        });
-    } catch (error) {
-        console.error("Check Alerts Error:", error.message);
-
-        res.status(502).json({
-            status: "error",
-            message: "Unable to check alerts against market prices."
-        });
-    }
-});
+app.use("/api/alerts", createAlertsRouter({ pool, authenticateToken, port: PORT }));
 
 app.get("/api/history/:symbol", async (req, res) => {
     try {
@@ -2037,31 +1901,6 @@ app.listen(PORT, () => {
     );
 
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 

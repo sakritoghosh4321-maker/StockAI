@@ -11,6 +11,8 @@ import {
   Legend,
 } from "recharts";
 import "./StockChart.css";
+import { API_BASE_URL as API } from "./apiConfig.js";
+
 
 const ranges = [
   { label: "1M", value: "1mo" },
@@ -37,7 +39,7 @@ export default function StockChart({ symbol = "BEL" }) {
 
       try {
         const response = await fetch(
-          `http://localhost:5000/api/history/${encodeURIComponent(symbol)}?range=${range}`,
+          `${API}/api/history/${encodeURIComponent(symbol)}?range=${range}`,
           { signal: controller.signal }
         );
 

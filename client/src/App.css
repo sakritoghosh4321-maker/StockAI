@@ -1,4 +1,4 @@
-﻿/* =========================================
+/* =========================================
    STOCKAI — DARK FINANCIAL DASHBOARD
 ========================================= */
 
@@ -951,5 +951,372 @@ pre, code {
 @media (max-width: 600px) {
   .corporate-actions-disclaimer {
     padding: 13px;
+  }
+}
+
+
+/* Stock quote freshness indicators */
+.quote-freshness {
+  display: inline-block;
+  width: fit-content;
+  margin-top: 3px;
+  font-weight: 600;
+}
+
+.quote-freshness-fresh {
+  color: #34d399;
+}
+
+.quote-freshness-delayed {
+  color: #fbbf24;
+}
+
+.quote-freshness-stale {
+  color: #f87171;
+}
+
+.quote-freshness-unavailable {
+  color: #94a3b8;
+}
+
+/* Sentiment distribution visualization */
+.sentiment-distribution {
+  margin-top: 18px;
+  padding: 18px;
+  background: #0d1728;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.sentiment-distribution-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.sentiment-distribution-heading strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.sentiment-distribution-heading span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sentiment-distribution-bar {
+  display: flex;
+  width: 100%;
+  height: 13px;
+  overflow: hidden;
+  background: #263449;
+  border-radius: 999px;
+}
+
+.sentiment-segment {
+  height: 100%;
+  transition: width 250ms ease;
+}
+
+.sentiment-positive {
+  background: #34d399;
+}
+
+.sentiment-neutral {
+  background: #94a3b8;
+}
+
+.sentiment-negative {
+  background: #fb7185;
+}
+
+.sentiment-distribution-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin-top: 14px;
+}
+
+.sentiment-distribution-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sentiment-distribution-legend strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sentiment-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+}
+
+@media (max-width: 600px) {
+  .sentiment-distribution {
+    padding: 14px;
+  }
+
+  .sentiment-distribution-legend {
+    gap: 10px 16px;
+  }
+}
+/* Sentiment interpretation panels */
+.sentiment-score-interpretation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 14px !important;
+  padding: 17px 18px !important;
+  border-radius: 12px !important;
+  background: linear-gradient(
+    135deg,
+    rgba(30, 41, 59, 0.72),
+    rgba(15, 23, 42, 0.88)
+  ) !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.sentiment-score-interpretation:hover {
+  border-color: rgba(148, 163, 184, 0.38) !important;
+}
+
+.sentiment-score-interpretation > div:first-child {
+  font-size: 11px !important;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+}
+
+.sentiment-score-interpretation > strong {
+  font-size: 18px !important;
+  line-height: 1.4;
+}
+
+.sentiment-score-interpretation > div:not(:first-child) {
+  line-height: 1.6;
+}
+
+@media (max-width: 600px) {
+  .sentiment-score-interpretation {
+    padding: 14px !important;
+  }
+
+  .sentiment-score-interpretation > strong {
+    font-size: 16px !important;
+  }
+}
+
+/* Price Alerts dashboard */
+#price-alerts .loading-card {
+  margin-top: 18px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+#price-alerts .loading-card h3 {
+  margin-top: 0;
+}
+
+#price-alerts .corporate-actions-toolbar {
+  align-items: center;
+  gap: 16px;
+}
+
+#price-alerts .corporate-actions-toolbar p {
+  margin-bottom: 0;
+}
+
+#price-alerts .portfolio-form {
+  margin-top: 18px;
+}
+
+#price-alerts .portfolio-form label {
+  min-width: 0;
+}
+
+#price-alerts .portfolio-form input,
+#price-alerts .portfolio-form select {
+  width: 100%;
+  margin-top: 7px;
+}
+
+#price-alerts .portfolio-form button {
+  min-height: 42px;
+}
+
+#price-alerts .corporate-actions-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 14px;
+}
+
+#price-alerts .corporate-actions-table {
+  width: 100%;
+  min-width: 680px;
+}
+
+#price-alerts .corporate-actions-table th,
+#price-alerts .corporate-actions-table td {
+  padding: 12px;
+  vertical-align: middle;
+}
+
+#price-alerts .corporate-actions-disclaimer {
+  margin-top: 20px;
+}
+
+#price-alerts .error-message {
+  margin-top: 14px;
+  color: #f87171;
+}
+
+@media (max-width: 700px) {
+  #price-alerts .loading-card {
+    padding: 16px;
+  }
+
+  #price-alerts .corporate-actions-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  #price-alerts .corporate-actions-toolbar button {
+    width: 100%;
+  }
+
+  #price-alerts .portfolio-form {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Insurance Fundamentals - public verified records */
+.insurance-section .insurance-record-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 20px;
+}
+
+.insurance-section .insurance-record-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.insurance-section .insurance-record-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.insurance-section .insurance-record-heading h3 {
+  margin: 0 0 6px;
+}
+
+.insurance-section .insurance-record-heading .data-status {
+  margin-bottom: 0;
+}
+
+.insurance-section .insurance-verified-label {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid #166534;
+  border-radius: 999px;
+  color: #86efac;
+  background: #14532d33;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.insurance-section .insurance-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.insurance-section .insurance-metric {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background, transparent);
+}
+
+.insurance-section .insurance-metric span {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--muted, #9ca3af);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.insurance-section .insurance-metric strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.insurance-section .insurance-source {
+  margin: 16px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.insurance-section .insurance-source a {
+  margin-left: 5px;
+  color: var(--primary, #60a5fa);
+  font-weight: 600;
+}
+
+.insurance-section .insurance-empty-state {
+  margin-top: 18px;
+  padding: 22px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.insurance-section .insurance-empty-state h3 {
+  margin-top: 0;
+}
+
+.insurance-section .insurance-empty-state p {
+  margin-bottom: 0;
+}
+
+@media (max-width: 900px) {
+  .insurance-section .insurance-record-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 500px) {
+  .insurance-section .insurance-record-card {
+    padding: 14px;
+  }
+
+  .insurance-section .insurance-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .insurance-section .insurance-record-heading {
+    flex-wrap: wrap;
   }
 }
