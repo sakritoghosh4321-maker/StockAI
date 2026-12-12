@@ -4,7 +4,7 @@
     "description":  "",
     "main":  "index.js",
     "scripts":  {
-                    "test":  "node --test eps-corporate-action.test.js eps-corporate-action.integration.test.js auth.integration.test.js auth.users.integration.test.js corporate-actions.integration.test.js news.sentiment.test.js alerts.integration.test.js screener.integration.test.js insurance.integration.test.js market-holidays.test.js market-status.test.js insurance-fund-mapping.test.js",
+                    "test":  "node --test eps-corporate-action.test.js eps-corporate-action.integration.test.js auth.integration.test.js auth.users.integration.test.js corporate-actions.integration.test.js news.sentiment.test.js alerts.integration.test.js screener.integration.test.js insurance.integration.test.js market-holidays.test.js market-status.test.js insurance-fund-mapping.test.js db-config.test.js",
                     "start":  "node server.js",
                     "dev":  "nodemon server.js"
                 },
